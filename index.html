@@ -2474,7 +2474,7 @@ function _aplicarResultadoCotizador(d) {
           orr.msgs.push({who: quienRes, txt: '&#128221; Todos los puntos quedaron autorizados: se quito la nota de entrega de puntos pendientes', ts: Date.now(), type: 'system'});
         }
       } else {
-        var _txtP = 'Quedan pendientes los siguientes puntos: ' + pend.map(function(p) { return (p.numero ? p.numero + ' ' : '') + p.punto + (p.prioridad ? ' (' + p.prioridad + ')' : ''); }).join(', ');
+        var _txtP = 'Quedan pendientes los siguientes puntos: ' + pend.map(function(p) { return p.punto + (p.prioridad ? ' (' + p.prioridad + ')' : ''); }).join(', ');
         var _notaP = {texto: _txtP, by: quienRes, ts: Date.now(), cotizPend: true};
         if (_ixP >= 0) orr.notasEntrega[_ixP] = _notaP; else orr.notasEntrega.push(_notaP);
         orr.msgs.push({who: quienRes, txt: '&#128221; ' + _txtP + ' — quedo en las Notas de entrega (Preparar Facturacion)', ts: Date.now(), type: 'system'});
