@@ -2458,6 +2458,9 @@ function _aplicarResultadoCotizador(d) {
   if (listas) {
     // Paso 2 (7 nov 2026): los renglones se AGREGAN a la orden (nunca reemplazan nada) y quedan pendientes del Vo.Bo. del Jefe.
     var resL = (typeof _agregarListadosCotizador === 'function') ? _agregarListadosCotizador(orr, listas) : {rep: 0, mo: 0, ya: 0, dup: 0, repItems: [], moItems: []};
+    // 27 nov 2026: lo identico a lo ya escrito en la orden no se agrega; queda constancia con los nombres (hasta 8).
+    var _omTxt = (resL.omit > 0) ? (resL.omit + ' renglon(es) ya estaban escritos en la orden y no se agregaron: ' + resL.omitidos.slice(0, 8).join(', ') + (resL.omitidos.length > 8 ? ' y ' + (resL.omitidos.length - 8) + ' mas' : '')) : '';
+    if (_omTxt) orr.msgs.push({who: quienRes, txt: '&#128203; Listados autorizados por el cliente: ' + _omTxt, ts: Date.now(), type: 'system'});
     if (resL.rep + resL.mo > 0) {
       // 13 nov 2026 (pedido de Byron): el aviso es corto, sin el listado renglon por renglon (se ve en "Repuestos y Subcontratos").
       orr.msgs.push({who: quienRes, txt: '&#128203; Listados autorizados por el cliente: ' + resL.rep + ' repuesto(s) y ' + resL.mo + ' de mano de obra agregados, pendientes del Vo.Bo. del Jefe' + (resL.ya ? ' (' + resL.ya + ' ya estaban y no se repitieron)' : '') + '. Revisalos en Repuestos y Subcontratos', ts: Date.now(), type: 'system'});
@@ -2518,11 +2521,32 @@ function _agregarListadosCotizador(o, listas) {
   var vistos = {r: {}, m: {}};
   o.repuestos = o.repuestos || [];
   o.trabajos = o.trabajos || [];
+  // 27 nov 2026 (pedido de Byron): un renglon IDENTICO a uno que ya estaba escrito en la orden (a mano o por la plantilla de
+  // servicio) YA NO se agrega: misma descripcion (sin tildes/mayusculas) y, si ambos la traen, misma cantidad y misma
+  // especificacion. Cada renglon existente absorbe UN solo renglon del Cotizador (dos iguales en el listado y uno solo
+  // escrito: el segundo si se agrega). Lo solo PARECIDO (una descripcion contenida en la otra, ej. "Pastillas de freno" vs
+  // "Pastillas de freno delanteras") se sigue agregando marcado "posibleDuplicado", porque podria ser otra pieza.
+  // Igual queda anotado en o.cotizAgregados, asi que un reenvio no lo vuelve a intentar.
+  var compat = function(a, b) { return !a || !b || _cotizClave(a) === _cotizClave(b); };
+  var usados = {r: {}, m: {}};
+  var absorber = function(lista, uso, claves, cant, espec) {
+    for (var xi = 0; xi < (lista || []).length; xi++) {
+      var x = lista[xi];
+      if (!x || x.desdeCotizador || uso[xi]) continue;
+      if (claves.indexOf(_cotizClave(x.desc)) === -1) continue;
+      if (!compat(x.cantidad, cant) || !compat(x.especificacion, espec)) continue;
+      uso[xi] = true;
+      return true;
+    }
+    return false;
+  };
+  res.omit = 0; res.omitidos = [];
   (listas.repuestos || []).forEach(function(r) {
     var hk = _cotizHash(_cotizClave(r.desc) + '|' + _cotizClave(r.especificacion));
     vistos.r[hk] = (vistos.r[hk] || 0) + 1;
     if (vistos.r[hk] <= (ag.r[hk] || 0)) { res.ya++; return; }
     ag.r[hk] = vistos.r[hk];
+    if (absorber(o.repuestos, usados.r, [_cotizClave(r.desc)], r.cantidad, r.especificacion)) { res.omit++; res.omitidos.push(r.desc); return; }
     var it = {desc: r.desc, ck1: false, ck2: false, ck3: false, by: 'Cotizador', ts: ahora, origen: 'local', addedByTec: true, desdeCotizador: true};
     if (r.cantidad) it.cantidad = r.cantidad;
     if (r.especificacion) it.especificacion = r.especificacion;
@@ -2535,6 +2559,7 @@ function _agregarListadosCotizador(o, listas) {
     vistos.m[hk] = (vistos.m[hk] || 0) + 1;
     if (vistos.m[hk] <= (ag.m[hk] || 0)) { res.ya++; return; }
     ag.m[hk] = vistos.m[hk];
+    if (absorber(o.trabajos, usados.m, [_cotizClave(m.desc), _cotizClave((m.tipoOperacion ? m.tipoOperacion + ' ' : '') + m.desc)], '', '')) { res.omit++; res.omitidos.push(m.desc); return; }
     var it = {desc: (m.tipoOperacion ? m.tipoOperacion + ' — ' : '') + m.desc, horas: 0, tecnico: o.tech || '', by: 'Cotizador', ts: ahora, desdeCotizador: true, pendienteCotizador: true};
     if (m.horas > 0) it.tiempoEstimado = m.horas;
     if (m.punto) it.punto = m.punto;
