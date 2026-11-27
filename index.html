@@ -2073,6 +2073,9 @@ function renderBoard() {
         var detTimerHtml = (o.phase === 'det' && o.detVenceTs && o.detDestino)
           ? '<div style="font-size:9px;color:var(--ac);margin-top:1px">&#9203; Regresa sola a ' + (NL[o.detDestino] || o.detDestino) + ' — ' + new Date(o.detVenceTs).toLocaleString('es-GT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) + '</div>'
           : '';
+        var adelantoCardHtml = (_cotizAdelantoActivo(o) && _puedeVerAdelanto())
+          ? '<div style="font-size:9px;font-weight:700;color:#FFD700;margin-top:1px">&#128203; Reporte listo — cotizar</div>'
+          : '';
         var needsConfirm = o.pending_confirm && role === 'jefe';
         var colorMap = {azul:'#1565C0', amarillo:'#F9A825', verde:'#2E7D32'};
         var numColor = o.colorFisico ? colorMap[o.colorFisico] || '#555' : '#555';
@@ -2160,7 +2163,7 @@ function renderBoard() {
           '</div>' +
           numHtml +
           '<div class="card-tg"><span class="tag ' + tc[0] + '">' + tc[1] + '</span>' + prioHtml + stagHtml + repHtml + repuestoHtml + misTrabHtml + '</div>' +
-          motivoHtml + largaDuracionHtml + detTimerHtml + aaTimerHtml +
+          motivoHtml + largaDuracionHtml + detTimerHtml + aaTimerHtml + adelantoCardHtml +
           '<div class="card-sg">' + sigHtml + '</div>' +
           prodBadgeHtml;
         card.appendChild(inner);
@@ -2696,6 +2699,31 @@ window.addEventListener('message', function(ev) {
 // avise el envio o la orden pase a Esperando autorizacion). Asi, si el aviso
 // nunca llega pero la orden avanzo, no se queda en "pendiente" para siempre.
 function _cotizFasePend(o) { return !!o && (o.phase === 'pa' || o.phase === 'pb'); }
+// Aviso "Reporte listo para cotizar" (27 nov 2026, pedido de Byron, etapa 1 = solo aviso): el tecnico ya subio su reporte pero
+// la orden sigue trabajandose (aun no pasa a Presup. Partes/M-O). SOLO el Jefe lo activa/desactiva; Jefe, Asesor y Partes lo ven
+// (tarjeta + ficha) y al activarlo reciben UNA campanita. Vive en o.cotizAdelanto = {ts, by}. Solo vale mientras la orden
+// esta en una de estas fases: al salir de ellas se borra solo (ver advance), asi un regreso posterior no lo "revive".
+var _FASES_ADELANTO = ['aa', 'ab', 'det', 'er'];
+function _cotizAdelantoActivo(o) { return !!(o && o.cotizAdelanto && _FASES_ADELANTO.indexOf(o.phase) !== -1); }
+function _puedeVerAdelanto() { return role === 'jefe' || role === 'asesor' || role === 'partes'; }
+function toggleCotizAdelanto(id) {
+  if (role !== 'jefe') { toast('Solo el Jefe puede activar este aviso'); return; }
+  var o = orders.find(function(x){ return x.id === id; });
+  if (!o || _FASES_ADELANTO.indexOf(o.phase) === -1) { toast('Este aviso solo aplica mientras la orden esta antes de Presupuesto'); return; }
+  var who = ROLES[role] ? ROLES[role].label : role;
+  o.msgs = o.msgs || [];
+  if (_cotizAdelantoActivo(o)) {
+    if (!confirm('¿Quitar el aviso "Reporte listo para cotizar" de ' + o.plate + '?')) return;
+    delete o.cotizAdelanto;
+    o.msgs.push({who:who, txt:'&#128203; Aviso "Reporte listo para cotizar" desactivado', ts:Date.now(), type:'system'});
+    save(); toast('Aviso desactivado'); openDrw(id);
+    return;
+  }
+  o.cotizAdelanto = {ts: Date.now(), by: who};
+  o.msgs.push({who:who, txt:'&#128203; Reporte listo para cotizar: Partes y Asesor pueden adelantar el presupuesto', ts:Date.now(), type:'system'});
+  addNotif(o.plate + ': reporte listo — Partes y Asesor pueden adelantar el presupuesto', o.id, ['jefe', 'asesor', 'partes']);
+  save(); toast('Aviso activado'); openDrw(id);
+}
 function _cotizEntradaEnviada(o, c) { return !!c.enviadoTs || !_cotizFasePend(o); }
 // El estado "enviado" se juzga por el link MAS RECIENTE de la orden (27 oct 2026, pedido del Cotizador): si
 // una version anterior ya se envio pero la nueva solo se completo, la nueva sigue "pendiente de envio".
@@ -4297,6 +4325,18 @@ function openDrw(id) {
         '<select id="apoyo-sel" class="fi" style="font-size:11px;padding:4px 8px;width:auto"><option value="">+ Agregar tecnico de apoyo...</option>' + apoyoOpciones + '</select>' +
         '<button id="btn-add-apoyo" style="padding:4px 10px;border-radius:var(--rs);background:var(--bg3);border:1px solid var(--bd);color:var(--tx2);font-size:11px;cursor:pointer">+ Agregar</button>' +
       '</span></div>';
+    }
+  }
+  // Aviso "Reporte listo para cotizar" (etapa 1): Jefe lo activa; Jefe/Asesor/Partes lo ven. Solo en fases previas a Presupuesto.
+  if (_FASES_ADELANTO.indexOf(o.phase) !== -1 && _puedeVerAdelanto()) {
+    if (_cotizAdelantoActivo(o)) {
+      html += '<div class="sec" id="box-cotiz-adelanto"><div style="padding:8px 10px;border-radius:8px;border:1px solid #FFD700;background:rgba(255,215,0,.10)">' +
+        '<div style="font-size:12px;font-weight:700;color:#FFD700">&#128203; Reporte listo para cotizar</div>' +
+        '<div style="font-size:11px;color:var(--tx2);margin-top:3px">Se puede adelantar el presupuesto aunque la orden siga en ' + esc(NL[o.phase] || o.phase) + '. Activado por ' + esc(o.cotizAdelanto.by || 'Jefe') + ' el ' + new Date(o.cotizAdelanto.ts).toLocaleString('es-GT', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) + '.</div>' +
+        (role === 'jefe' ? '<button id="btn-cotiz-adelanto" onclick="toggleCotizAdelanto(' + id + ')" style="margin-top:6px;background:none;border:1px solid var(--bd);color:var(--tx3);border-radius:8px;padding:3px 9px;font-size:10px;cursor:pointer">Desactivar aviso</button>' : '') +
+      '</div></div>';
+    } else if (role === 'jefe') {
+      html += '<div class="sec"><button id="btn-cotiz-adelanto" onclick="toggleCotizAdelanto(' + id + ')" style="width:100%;padding:8px;border-radius:8px;border:1px solid #FFD700;background:rgba(255,215,0,.12);color:#FFD700;font-size:12px;font-weight:600;cursor:pointer">&#128203; Reporte listo para cotizar</button></div>';
     }
   }
   html += '<div class="sec">' +
@@ -7810,6 +7850,7 @@ function advance(id, newPhase) {
   }
   var moTsAuditoria = (o.phase === 'pb' && newPhase === 'ea') ? _cotizMoCompletaTs(o) : 0;
   o.phase = newPhase;
+  if (o.cotizAdelanto && _FASES_ADELANTO.indexOf(newPhase) === -1) delete o.cotizAdelanto; // el aviso solo vale antes de Presupuesto
   o.sigs = {};
   o.sigsTs = {};
   // Si entra (o vuelve a entrar, ej. tras un reproceso) a Prueba/Insp.Final,
@@ -8501,8 +8542,13 @@ function _notifHeader(oid) {
   return '<div style="font-size:10px;font-weight:700;color:var(--ac);font-family:var(--mo);margin-bottom:3px;letter-spacing:.3px">' +
     partes.join(' &middot; ') + '</div>';
 }
-function addNotif(txt, oid) {
-  notifs.unshift({txt:esc(txt), oid:oid, ts:Date.now(), read:false});
+// roles (opcional, 27 nov 2026): lista de roles a los que va dirigida; los demas no la ven ni se les cuenta como sin leer.
+// Sin roles = para todos, como siempre.
+function _notifParaRol(n) { return !n.roles || n.roles.indexOf(role) !== -1; }
+function addNotif(txt, oid, roles) {
+  var nuevaNotif = {txt:esc(txt), oid:oid, ts:Date.now(), read:false};
+  if (roles && roles.length) nuevaNotif.roles = roles;
+  notifs.unshift(nuevaNotif);
   if (notifs.length > 50) notifs = notifs.slice(0, 50);
   updateNDot();
 }
@@ -8514,7 +8560,7 @@ function updateNDot() {
   if (role) updateRepPartsBadge();
   if (role) updateAutorizBadge();
   var unread = 0;
-  for (var i = 0; i < notifs.length; i++) { if (!notifs[i].read && (_puedeVerMontos() || !_txtConMontos(notifs[i].txt))) unread++; }
+  for (var i = 0; i < notifs.length; i++) { if (!notifs[i].read && _notifParaRol(notifs[i]) && (_puedeVerMontos() || !_txtConMontos(notifs[i].txt))) unread++; }
   var dot = document.getElementById('nb-dot');
   if (dot) dot.className = 'nb-dot' + (unread > 0 ? ' on' : '');
 }
@@ -8522,12 +8568,12 @@ function toggleNP() {
   var p = document.getElementById('np');
   p.classList.toggle('on');
   if (p.classList.contains('on')) {
-    for (var i = 0; i < notifs.length; i++) notifs[i].read = true;
+    for (var i = 0; i < notifs.length; i++) { if (_notifParaRol(notifs[i])) notifs[i].read = true; }
     updateNDot(); save();
     var list = document.getElementById('np-list');
     if (!notifs.length) { list.innerHTML = '<div style="font-size:12px;color:var(--tx3);padding:1rem;text-align:center">Sin notificaciones</div>'; return; }
     var html = '';
-    var notifsVis = notifs.filter(function(n) { return _puedeVerMontos() || !_txtConMontos(n.txt); });
+    var notifsVis = notifs.filter(function(n) { return _notifParaRol(n) && (_puedeVerMontos() || !_txtConMontos(n.txt)); });
     var max = notifsVis.length < 20 ? notifsVis.length : 20;
     if (!notifsVis.length) { list.innerHTML = '<div style="font-size:12px;color:var(--tx3);padding:1rem;text-align:center">Sin notificaciones</div>'; return; }
     for (var i = 0; i < max; i++) {
