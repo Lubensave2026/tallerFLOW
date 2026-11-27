@@ -2313,10 +2313,12 @@ function _urlCotizador(o) {
 function abrirCotizador(oid) {
   var o = orders.find(function(x){ return x.id === oid; });
   if (!o) return;
-  if (!_puedeCotizarEnFase(o.phase)) { toast('No tienes permiso para cotizar en esta fase'); return; }
+  if (!_puedeCotizarOrden(o)) { toast('No tienes permiso para cotizar en esta fase'); return; }
   // Bloque 5: en Presup. M/O el asesor abre directo la cotizacion de
-  // repuestos que dejo Partes (si existe y su rol puede verla).
+  // repuestos que dejo Partes (si existe y su rol puede verla). Igual con el aviso "Reporte listo
+  // para cotizar" (por adelantado) activo, para el Asesor y el Jefe; Partes sigue en su cotizacion.
   if (o.phase === 'pb' && o.linkCotizacionPartes && _puedeVerLinkCotizPartes()) { window.open(o.linkCotizacionPartes, '_blank'); return; }
+  if (_cotizAdelantoActivo(o) && role !== 'partes' && o.linkCotizacionPartes && _puedeVerLinkCotizPartes()) { window.open(o.linkCotizacionPartes, '_blank'); return; }
   var url = _urlCotizador(o);
   if (!url) { toast('El Cotizador todavia no esta configurado'); return; }
   // Si la orden ya tiene una cotizacion guardada, reusar su codigo (k) para
@@ -2703,9 +2705,16 @@ function _cotizFasePend(o) { return !!o && (o.phase === 'pa' || o.phase === 'pb'
 // la orden sigue trabajandose (aun no pasa a Presup. Partes/M-O). SOLO el Jefe lo activa/desactiva; Jefe, Asesor y Partes lo ven
 // (tarjeta + ficha) y al activarlo reciben UNA campanita. Vive en o.cotizAdelanto = {ts, by}. Solo vale mientras la orden
 // esta en una de estas fases: al salir de ellas se borra solo (ver advance), asi un regreso posterior no lo "revive".
-var _FASES_ADELANTO = ['aa', 'ab', 'det', 'er'];
+// 27 nov 2026 (Byron): el aviso SOLO se activa en Trabajando (ab) y, si el cliente pide cotizar por adelantado, en
+// Espera-asignacion (aa). Si la orden pasa a Detenido o Esp. repuestos el campo se CONSERVA (no vale mientras esta ahi,
+// vuelve a valer si regresa a aa/ab); al pasar a cualquier otra fase (Presupuesto, Esp. autorizacion, ...) se borra.
+var _FASES_ADELANTO = ['aa', 'ab'];
+var _FASES_ADELANTO_CONSERVA = ['aa', 'ab', 'det', 'er'];
 function _cotizAdelantoActivo(o) { return !!(o && o.cotizAdelanto && _FASES_ADELANTO.indexOf(o.phase) !== -1); }
 function _puedeVerAdelanto() { return role === 'jefe' || role === 'asesor' || role === 'partes'; }
+// Etapa 2: con el aviso activo, Jefe/Asesor/Partes pueden abrir el Cotizador aunque la orden este en aa/ab, ademas de lo que
+// ya permite _puedeCotizarEnFase (Presupuesto/Esp. autorizacion). Asesor y Partes empiezan EN PARALELO (no se espera el link).
+function _puedeCotizarOrden(o) { return !!o && (_puedeCotizarEnFase(o.phase) || (_cotizAdelantoActivo(o) && _puedeVerAdelanto())); }
 function toggleCotizAdelanto(id) {
   if (role !== 'jefe') { toast('Solo el Jefe puede activar este aviso'); return; }
   var o = orders.find(function(x){ return x.id === id; });
@@ -2724,7 +2733,9 @@ function toggleCotizAdelanto(id) {
   addNotif(o.plate + ': reporte listo — Partes y Asesor pueden adelantar el presupuesto', o.id, ['jefe', 'asesor', 'partes']);
   save(); toast('Aviso activado'); openDrw(id);
 }
-function _cotizEntradaEnviada(o, c) { return !!c.enviadoTs || !_cotizFasePend(o); }
+// Un presupuesto POR ADELANTADO (c.adelanto) que sigue en Espera-asignacion/Trabajando tampoco se da por enviado
+// por fase: necesita el aviso real de envio. Si la orden pasa a otra fase se vuelve a la regla de siempre.
+function _cotizEntradaEnviada(o, c) { return !!c.enviadoTs || !(_cotizFasePend(o) || (!!c.adelanto && _FASES_ADELANTO.indexOf(o.phase) !== -1)); }
 // El estado "enviado" se juzga por el link MAS RECIENTE de la orden (27 oct 2026, pedido del Cotizador): si
 // una version anterior ya se envio pero la nueva solo se completo, la nueva sigue "pendiente de envio".
 function _cotizUltimaEntrada(o) {
@@ -2757,13 +2768,17 @@ function _cotizManoObraCompleta(o) {
 // hora (ms) en que quedo completa, tomando la mas temprana de esta estadia en Presup. M/O; 0 si no hay.
 function _cotizMoCompletaTs(o) {
   if (!o || o.phase !== 'pb' || !_cotizMoHecha(o)) return 0;
-  var desde = (o.timestamps && o.timestamps.pb) || 0, min = 0;
+  var desde = (o.timestamps && o.timestamps.pb) || 0, min = 0, adelantoPrevio = false;
   (o.cotizaciones || []).forEach(function(c) {
     if (!c || c.moCompleta === false) return;
     var t = c.moTs || c.ts;
-    if (typeof t !== 'number' || t < desde) return;
+    if (typeof t !== 'number') return;
+    if (t < desde) { if (c.adelanto) adelantoPrevio = true; return; }
     if (!min || t < min) min = t;
   });
+  // Un presupuesto por adelantado ya completo al entrar a Presup. M/O: la mano de obra ya estaba lista, asi que el
+  // tiempo se cuenta desde que la orden ENTRA a pb (no desde antes, cuando seguia en Trabajando).
+  if (!min && adelantoPrevio) return desde;
   return min;
 }
 // Deja en o.presupAutLog[] {moTs, eaTs, minutes} (minutos HABILES) y una linea en la bitacora. Devuelve los minutos.
@@ -2910,6 +2925,12 @@ function _registrarCotizacion(o, url, who, prefijoMsg, moCompleta) {
   var nuevaEnt = {url: url, ts: Date.now(), conEvento: true};
   if (typeof moCompleta === 'boolean') nuevaEnt.moCompleta = moCompleta;
   if (moCompleta !== false) nuevaEnt.moTs = nuevaEnt.ts;
+  // Presupuesto POR ADELANTADO (27 nov 2026): llega con la orden en Espera-asignacion o Trabajando. Se marca para que
+  // no se de por "enviado" solo por no estar en Presupuesto (ver _cotizEntradaEnviada) y para la medicion de tiempos.
+  if (_FASES_ADELANTO.indexOf(o.phase) !== -1) {
+    nuevaEnt.adelanto = true;
+    prefijoMsg = String(prefijoMsg).replace('Presupuesto completado', 'Presupuesto por adelantado completado').replace('Presupuesto guardado', 'Presupuesto por adelantado guardado');
+  }
   o.cotizaciones.push(nuevaEnt);
   o.linkCotizacion = url;
   o.msgs = o.msgs || [];
@@ -4333,6 +4354,8 @@ function openDrw(id) {
       html += '<div class="sec" id="box-cotiz-adelanto"><div style="padding:8px 10px;border-radius:8px;border:1px solid #FFD700;background:rgba(255,215,0,.10)">' +
         '<div style="font-size:12px;font-weight:700;color:#FFD700">&#128203; Reporte listo para cotizar</div>' +
         '<div style="font-size:11px;color:var(--tx2);margin-top:3px">Se puede adelantar el presupuesto aunque la orden siga en ' + esc(NL[o.phase] || o.phase) + '. Activado por ' + esc(o.cotizAdelanto.by || 'Jefe') + ' el ' + new Date(o.cotizAdelanto.ts).toLocaleString('es-GT', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) + '.</div>' +
+        '<button id="btn-cotizar-adelanto" onclick="abrirCotizador(' + id + ')" style="width:100%;margin-top:8px;padding:8px;border-radius:8px;border:1px solid #FFD700;background:rgba(255,215,0,.12);color:#FFD700;font-size:12px;font-weight:600;cursor:pointer">&#128221; ' + (role === 'partes' ? 'Cotizar repuestos (por adelantado)' : (role === 'asesor' ? 'Cotizar mano de obra (por adelantado)' : 'Cotizar por adelantado')) + '</button>' +
+        (o.linkCotizacionPartes ? '<div style="font-size:11px;color:var(--gn);margin-top:5px">&#10003; Partes dejo la cotizacion de repuestos' + (role === 'asesor' ? ': se abre con "Cotizar mano de obra"' : '') + '.</div>' : '<div style="font-size:11px;color:var(--tx3);margin-top:5px">Partes todavia no dejo la cotizacion de repuestos (el Asesor puede empezar en paralelo).</div>') +
         (role === 'jefe' ? '<button id="btn-cotiz-adelanto" onclick="toggleCotizAdelanto(' + id + ')" style="margin-top:6px;background:none;border:1px solid var(--bd);color:var(--tx3);border-radius:8px;padding:3px 9px;font-size:10px;cursor:pointer">Desactivar aviso</button>' : '') +
       '</div></div>';
     } else if (role === 'jefe') {
@@ -7850,7 +7873,7 @@ function advance(id, newPhase) {
   }
   var moTsAuditoria = (o.phase === 'pb' && newPhase === 'ea') ? _cotizMoCompletaTs(o) : 0;
   o.phase = newPhase;
-  if (o.cotizAdelanto && _FASES_ADELANTO.indexOf(newPhase) === -1) delete o.cotizAdelanto; // el aviso solo vale antes de Presupuesto
+  if (o.cotizAdelanto && _FASES_ADELANTO_CONSERVA.indexOf(newPhase) === -1) delete o.cotizAdelanto; // el aviso solo vale antes de Presupuesto
   o.sigs = {};
   o.sigsTs = {};
   // Si entra (o vuelve a entrar, ej. tras un reproceso) a Prueba/Insp.Final,
