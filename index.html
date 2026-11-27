@@ -4891,7 +4891,7 @@ function openDrw(id) {
   if (o.kmRecorridos !== undefined && o.kmRecorridos !== null) {
     phaseLogHtml += '<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;margin-top:8px;background:rgba(249,168,37,.08);border:1px solid #F9A825;border-radius:var(--rs)">' +
       '<span style="font-size:10px;color:#F9A825;text-transform:uppercase;letter-spacing:.3px;flex:1">&#128663; Km recorridos en ruta</span>' +
-      '<span style="color:#F9A825;font-weight:700;font-size:12px;white-space:nowrap">' + o.kmRecorridos.toLocaleString('es-GT') + ' km</span>' +
+      '<span style="color:#F9A825;font-weight:700;font-size:12px;white-space:nowrap">' + _kmRecorridosTxt(o) + '</span>' +
     '</div>';
   }
   // Fecha de cierre: se muestra siempre que exista un registro (o.timestamps.cer
@@ -6503,6 +6503,11 @@ function openDrw(id) {
       ox.numFisico = newNum; ox.colorFisico = newColor;
       if (eTotalEl) { if ((ox.montoTotal || 0) !== (newTotal || 0)) delete ox.montoTotalOrigen; ox.montoTotal = newTotal || null; }
       if (eMoEl) { if ((ox.montoMO || 0) !== (newMO || 0)) delete ox.montoMOOrigen; ox.montoMO = newMO || null; }
+      if ((eTech1El || eTech2El) && ox.phase === 'ab') {
+        // Aviso (27 nov 2026): se cambia el tecnico de una orden que YA esta en Trabajando
+        var _avEdit = _avisoTecnicoOcupado(ox, [eTech1El ? newTech1 : null, eTech2El ? newTech2 : null].filter(function(n) { return n && n !== ox.tech && n !== ox.tech2; }));
+        if (_avEdit && !confirm(_avEdit)) return;
+      }
       if (eTech1El) ox.tech = newTech1 || null;
       if (eTech1El && newTech1) (ox.trabajos || []).forEach(function(twE) { if (twE.desdePlantillaOperacion && !twE.tecnico) twE.tecnico = newTech1; });
       if (eTech2El) ox.tech2 = newTech2 || null;
@@ -6564,6 +6569,9 @@ function openDrw(id) {
       var o2 = null;
       for (var i = 0; i < orders.length; i++) { if (orders[i].id === id) { o2 = orders[i]; break; } }
       if (!o2) return;
+      // Aviso (27 nov 2026): solo para los nombres NUEVOS en esta orden que ya tienen otro vehiculo en Trabajando
+      var _avAsig = _avisoTecnicoOcupado(o2, [tec1, tec2].filter(function(n) { return n && n !== o2.tech && n !== o2.tech2; }));
+      if (_avAsig && !confirm(_avAsig)) return;
       o2.tech  = tec1;
       o2.tech2 = tec2;
       (o2.trabajos || []).forEach(function(twA) { if (twA.desdePlantillaOperacion && !twA.tecnico && tec1) twA.tecnico = tec1; });
@@ -6940,18 +6948,22 @@ function openDrw(id) {
       // kilometraje de entrada mas adelante (ver doSign). Usa showKmModal
       // (28 sep 2026) en vez de prompt() para que el celular abra el
       // teclado numerico, no el de letras.
-      showKmModal('Kilometraje de salida', 'Opcional, para llevar el control de km recorridos en esta prueba', function(kmSalidaInput) {
+      showKmModal('Kilometraje de salida', 'Opcional, para llevar el control de lo recorrido en esta prueba. Elige si el vehiculo cuenta en kilometros o en millas', function(kmSalidaInput, unidadSel) {
         var kmSalidaTxt = '';
         if (kmSalidaInput !== null) {
           var kmSalidaVal = parseFloat(kmSalidaInput);
-          if (kmSalidaVal >= 0) { ox.kmSalidaRuta = kmSalidaVal; kmSalidaTxt = ' — km salida: ' + kmSalidaVal.toLocaleString('es-GT'); }
+          if (kmSalidaVal >= 0) {
+            ox.kmSalidaRuta = kmSalidaVal;
+            ox.odoUnidad = unidadSel === 'mi' ? 'mi' : 'km'; // unidad del odometro de este vehiculo (27 nov 2026)
+            kmSalidaTxt = ' — ' + (ox.odoUnidad === 'mi' ? 'millas' : 'km') + ' salida: ' + kmSalidaVal.toLocaleString('es-GT');
+          }
           else toast('Numero de kilometraje invalido — no se guardo (la salida a ruta si quedo registrada)');
         }
         var whoRuta = ROLES[role] ? ROLES[role].label : role;
         ox.msgs = ox.msgs || [];
         ox.msgs.push({who:whoRuta, txt:'&#128663; Vehiculo sale a prueba de ruta' + kmSalidaTxt, ts:Date.now(), type:'system'});
         save(); toast('Salida a ruta registrada'); openDrw(id);
-      });
+      }, {conUnidad: true, unidad: _unidadOdo(ox)});
     });
   }
   var reprocesoInfoBtn = document.getElementById('btn-reproceso-info');
@@ -7268,12 +7280,52 @@ function _eaFaltaConfirmarMO(o) {
 // recibe el texto escrito (string) o null si se omite/cancela — mismo
 // contrato que el prompt() que reemplaza, para no tener que tocar la logica
 // de validacion en cada lugar que lo usa (ver btn-ruta-salida y doSign).
-function showKmModal(titulo, subtitulo, onConfirm) {
+// Kilometros o millas (27 nov 2026, pedido de Byron): algunos vehiculos cuentan en MILLAS. Al marcar la salida a ruta el Jefe
+// elige la unidad del odometro (o.odoUnidad: 'km' por defecto, 'mi'; queda para las siguientes pruebas de esa orden). Lo guardado
+// en o.kmSalidaRuta y la lectura de entrada van en LA UNIDAD DEL VEHICULO; o.kmRecorridos SIGUE SIENDO SIEMPRE EN KILOMETROS
+// (los reportes, el CSV y el total del Reporte no cambian) y, si la unidad es millas, o.millasRecorridas lleva lo mismo en millas
+// solo para mostrarlo. Los topes de la prueba (50 km duro, 20 km con confirmacion) se aplican en kilometros.
+var KM_POR_MILLA = 1.609344;
+function _unidadOdo(o) { return (o && o.odoUnidad === 'mi') ? 'mi' : 'km'; }
+function _unidadNombre(u) { return u === 'mi' ? 'millas' : 'km'; }
+function _redond1(n) { return Math.round(n * 10) / 10; }
+// Texto de lo recorrido: "12,4 mi (20 km)" para un vehiculo en millas; "20 km" en los demas.
+function _kmRecorridosTxt(o) {
+  var kmTxt = Number(o.kmRecorridos).toLocaleString('es-GT') + ' km';
+  if (_unidadOdo(o) === 'mi' && o.millasRecorridas > 0) return Number(o.millasRecorridas).toLocaleString('es-GT') + ' mi (' + kmTxt + ')';
+  return kmTxt;
+}
+// Valida la lectura de entrada contra la de salida (ambas en la unidad del vehiculo) y devuelve
+// {error, vuelta (en la unidad), km (en km, 1 decimal), confirmar (texto o '')}.
+function _vueltaRuta(salida, entrada, unidad) {
+  var u = unidad === 'mi' ? 'mi' : 'km', nom = _unidadNombre(u);
+  var out = {error: '', vuelta: 0, km: 0, confirmar: ''};
+  if (isNaN(entrada) || entrada < salida) {
+    out.error = (u === 'mi' ? 'El kilometraje de entrada (millas)' : 'El kilometraje de entrada') + ' no puede ser menor al de salida (' + salida.toLocaleString('es-GT') + ' ' + nom + ') — corrige el numero antes de firmar';
+    return out;
+  }
+  out.vuelta = _redond1(entrada - salida);
+  out.km = _redond1(u === 'mi' ? out.vuelta * KM_POR_MILLA : out.vuelta);
+  if (out.km > 50) {
+    out.error = 'Diferencia de ' + out.vuelta.toLocaleString('es-GT') + ' ' + nom + (u === 'mi' ? ' (' + out.km.toLocaleString('es-GT') + ' km)' : '') + ' — nunca ha pasado de 50 km en una sola prueba. Revisa el kilometraje antes de firmar.';
+    return out;
+  }
+  if (out.km > 20) out.confirmar = 'Esta prueba recorrio ' + out.vuelta.toLocaleString('es-GT') + ' ' + nom + (u === 'mi' ? ' (' + out.km.toLocaleString('es-GT') + ' km)' : '') + ' (lo normal es hasta 20 km). ¿Estas seguro de que el kilometraje es correcto?';
+  return out;
+}
+function showKmModal(titulo, subtitulo, onConfirm, opts) {
+  // opts.conUnidad: muestra el selector Kilometros/Millas (opts.unidad = la que viene marcada); onConfirm(texto, unidad).
+  var conUnidad = !!(opts && opts.conUnidad);
+  var unidad = (opts && opts.unidad === 'mi') ? 'mi' : 'km';
   var tempDiv = document.createElement('div');
   tempDiv.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.7);z-index:999;display:flex;align-items:center;justify-content:center';
   tempDiv.innerHTML = '<div style="background:var(--bg2);border:1px solid var(--bd);border-radius:var(--r);max-width:320px;width:90%;padding:1rem">' +
     '<div style="font-weight:600;margin-bottom:4px;color:#F9A825">&#128663; ' + esc(titulo) + '</div>' +
     (subtitulo ? '<div style="font-size:11px;color:var(--tx3);margin-bottom:10px">' + esc(subtitulo) + '</div>' : '') +
+    (conUnidad ? '<div style="display:flex;gap:6px;margin-bottom:10px">' +
+      '<button type="button" class="km-uni" data-u="km" style="flex:1;padding:7px 6px;border-radius:8px;font-size:12px;cursor:pointer">Kilometros</button>' +
+      '<button type="button" class="km-uni" data-u="mi" style="flex:1;padding:7px 6px;border-radius:8px;font-size:12px;cursor:pointer">Millas</button>' +
+    '</div>' : '') +
     '<input id="km-modal-inp" class="fi" type="number" inputmode="numeric" pattern="[0-9]*" min="0" step="1" placeholder="Ej. 45230" style="width:100%;margin-bottom:10px">' +
     '<div style="display:flex;gap:8px">' +
       '<button id="btn-km-modal-cancel" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--bd);background:var(--bg3);color:var(--tx2);cursor:pointer">Omitir</button>' +
@@ -7285,7 +7337,24 @@ function showKmModal(titulo, subtitulo, onConfirm) {
   inp.focus();
   function cerrar(valor) {
     document.body.removeChild(tempDiv);
-    onConfirm(valor);
+    onConfirm(valor, unidad);
+  }
+  if (conUnidad) {
+    var pintarUnidad = function() {
+      var bu = tempDiv.querySelectorAll('.km-uni');
+      for (var ui = 0; ui < bu.length; ui++) {
+        var sel = bu[ui].getAttribute('data-u') === unidad;
+        bu[ui].style.border = sel ? '2px solid #F9A825' : '1px solid var(--bd)';
+        bu[ui].style.background = sel ? 'rgba(249,168,37,.18)' : 'var(--bg3)';
+        bu[ui].style.color = sel ? '#F9A825' : 'var(--tx2)';
+        bu[ui].style.fontWeight = sel ? '700' : '400';
+      }
+    };
+    var buns = tempDiv.querySelectorAll('.km-uni');
+    for (var bi = 0; bi < buns.length; bi++) {
+      buns[bi].addEventListener('click', function() { unidad = this.getAttribute('data-u') === 'mi' ? 'mi' : 'km'; pintarUnidad(); });
+    }
+    pintarUnidad();
   }
   document.getElementById('btn-km-modal-cancel').addEventListener('click', function() { cerrar(null); });
   document.getElementById('btn-km-modal-ok').addEventListener('click', function() {
@@ -7416,6 +7485,8 @@ function _moverAAsignar(id) {
   var tec1 = s1 ? s1.value : '', tec2 = s2 ? s2.value : '';
   if (!tec1) { toast('Elige el tecnico principal'); return; }
   if (tec2 && tec2 === tec1) { toast('No puedes asignar el mismo tecnico dos veces'); return; }
+  var _avAsigMv = _avisoTecnicoOcupado(o, [tec1, tec2].filter(function(n) { return n && n !== o.tech && n !== o.tech2; }));
+  if (_avAsigMv && !confirm(_avAsigMv)) return;
   o.tech = tec1;
   o.tech2 = tec2;
   (o.trabajos || []).forEach(function(twA) { if (twA.desdePlantillaOperacion && !twA.tecnico && tec1) twA.tecnico = tec1; });
@@ -7644,24 +7715,19 @@ function doSign(id, sigId) {
     if (_sinFicha) _renderMoverA(id); else openDrw(id);
   }
   if (o.phase === 'prb' && sigId === 'jefe' && o.kmSalidaRuta != null) {
-    showKmModal('Kilometraje de entrada', 'Salida fue ' + o.kmSalidaRuta.toLocaleString('es-GT') + ' km', function(kmEntradaInput) {
+    // Kilometros o millas (27 nov 2026): la lectura de entrada va en la unidad que se eligio al salir (o.odoUnidad).
+    var uniEnt = _unidadOdo(o), nomEnt = _unidadNombre(uniEnt);
+    showKmModal('Kilometraje de entrada', 'Salida fue ' + o.kmSalidaRuta.toLocaleString('es-GT') + ' ' + nomEnt, function(kmEntradaInput) {
       if (kmEntradaInput !== null) {
         var kmEntradaVal = parseFloat(kmEntradaInput);
-        if (isNaN(kmEntradaVal) || kmEntradaVal < o.kmSalidaRuta) {
-          toast('El kilometraje de entrada no puede ser menor al de salida (' + o.kmSalidaRuta.toLocaleString('es-GT') + ' km) — corrige el numero antes de firmar');
-          return;
-        }
-        var kmVueltaActual = kmEntradaVal - o.kmSalidaRuta;
-        if (kmVueltaActual > 50) {
-          toast('Diferencia de ' + kmVueltaActual.toLocaleString('es-GT') + ' km — nunca ha pasado de 50 km en una sola prueba. Revisa el kilometraje antes de firmar.');
-          return;
-        }
-        if (kmVueltaActual > 20 && !confirm('Esta prueba recorrio ' + kmVueltaActual.toLocaleString('es-GT') + ' km (lo normal es hasta 20 km). ¿Estas seguro de que el kilometraje es correcto?')) {
-          return;
-        }
-        o.kmRecorridos = (o.kmRecorridos || 0) + kmVueltaActual;
+        var vr = _vueltaRuta(o.kmSalidaRuta, kmEntradaVal, uniEnt);
+        if (vr.error) { toast(vr.error); return; }
+        if (vr.confirmar && !confirm(vr.confirmar)) { return; }
+        // o.kmRecorridos SIEMPRE en kilometros (reportes y CSV); en millas se lleva ademas o.millasRecorridas para mostrarlo.
+        o.kmRecorridos = _redond1((o.kmRecorridos || 0) + vr.km);
+        if (uniEnt === 'mi') o.millasRecorridas = _redond1((o.millasRecorridas || 0) + vr.vuelta);
         o.msgs = o.msgs || [];
-        o.msgs.push({who:(ROLES[role]?ROLES[role].label:role), txt:'&#128663; Prueba de ruta: ' + kmVueltaActual.toLocaleString('es-GT') + ' km recorridos (' + o.kmSalidaRuta.toLocaleString('es-GT') + ' &rarr; ' + kmEntradaVal.toLocaleString('es-GT') + ' km)', ts:Date.now(), type:'system'});
+        o.msgs.push({who:(ROLES[role]?ROLES[role].label:role), txt:'&#128663; Prueba de ruta: ' + vr.vuelta.toLocaleString('es-GT') + ' ' + nomEnt + ' recorridos' + (uniEnt === 'mi' ? ' (' + vr.km.toLocaleString('es-GT') + ' km)' : '') + ' (' + o.kmSalidaRuta.toLocaleString('es-GT') + ' &rarr; ' + kmEntradaVal.toLocaleString('es-GT') + ' ' + nomEnt + ')', ts:Date.now(), type:'system'});
       }
       _terminarFirma();
     });
@@ -7734,6 +7800,29 @@ function showReprocesoCausaModal(id, onConfirm, opts) {
   });
 }
 
+// Aviso de tecnico con dos vehiculos (27 nov 2026, pedido de Byron, etapa 1 = confirmar, NO bloquear): al asignar un
+// tecnico o pasar una orden a Trabajando por alguien que no es tecnico, si ese tecnico ya tiene OTRO vehiculo en
+// Trabajando (como principal o apoyo) se pregunta antes. El candado de siempre cuando es el propio tecnico quien
+// mueve la orden no cambia. T. Externo no cuenta. Devuelve el texto de la pregunta, o '' si no hay conflicto.
+function _otroVehiculoTrabajando(o, nombre) {
+  if (!o || !nombre || (typeof TEC_EXTERNO !== 'undefined' && nombre === TEC_EXTERNO)) return null;
+  for (var i = 0; i < orders.length; i++) {
+    var ox = orders[i];
+    if (ox.id !== o.id && ox.phase === 'ab' && (ox.tech === nombre || ox.tech2 === nombre)) return ox;
+  }
+  return null;
+}
+function _avisoTecnicoOcupado(o, nombres) {
+  var lineas = [], vistos = {};
+  (nombres || []).forEach(function(n) {
+    if (!n || vistos[n]) return;
+    vistos[n] = true;
+    var ox = _otroVehiculoTrabajando(o, n);
+    if (ox) lineas.push(n + ' ya tiene el vehiculo ' + ox.plate + (ox.ot ? ' (OT ' + ox.ot + ')' : '') + ' en Trabajando');
+  });
+  if (!lineas.length) return '';
+  return lineas.join('\n') + '\n\n¿Continuar de todas formas con ' + o.plate + '? Si sigues, revisa los tiempos estimados de ambos vehiculos.';
+}
 function advance(id, newPhase) {
   var isReproceso = (newPhase === 'reproceso');
   if (isReproceso) {
@@ -7759,6 +7848,11 @@ function advance(id, newPhase) {
     }
   }
   if (!o) return;
+  // Aviso (27 nov 2026): el Jefe/Asesor pasa a Trabajando una orden cuyo tecnico ya tiene otro vehiculo en Trabajando.
+  if (newPhase === 'ab' && o.tech && !(ROLES[role] && ROLES[role].tec)) {
+    var _avTecOcup = _avisoTecnicoOcupado(o, [o.tech, o.tech2]);
+    if (_avTecOcup && !confirm(_avTecOcup)) return;
+  }
   // Candado de tecnico (29 oct 2026, pedido de Byron): una orden no puede pasar a Trabajando sin tecnico
   // asignado (si ya se va a trabajar, ya tiene tecnico). T. Externo cuenta como asignado.
   if (newPhase === 'ab' && !o.tech) {
@@ -14247,7 +14341,7 @@ function _buildLineaTiempoHtml(o, role) {
       // Km recorridos (26 sep 2026, pedido de Byron) -- mismo tramo que el
       // tiempo en ruta, se muestra al lado en vez de un renglon aparte.
       (o.kmRecorridos !== undefined && o.kmRecorridos !== null
-        ? '<span style="font-size:10px;color:#F9A825;white-space:nowrap;font-weight:600">' + o.kmRecorridos.toLocaleString('es-GT') + ' km</span>'
+        ? '<span style="font-size:10px;color:#F9A825;white-space:nowrap;font-weight:600">' + _kmRecorridosTxt(o) + '</span>'
         : '') +
       '<span style="font-size:10px;color:#F9A825;white-space:nowrap;font-weight:600">&#9201; ' + rutaDur + '</span>'));
   }
@@ -15415,7 +15509,7 @@ function openHistDetail(o) {
     if (o.kmRecorridos !== undefined && o.kmRecorridos !== null) {
       html += '<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;margin-top:8px;background:rgba(249,168,37,.08);border:1px solid #F9A825;border-radius:var(--rs)">' +
         '<span style="font-size:10px;color:#F9A825;text-transform:uppercase;letter-spacing:.3px;flex:1">&#128663; Km recorridos en ruta</span>' +
-        '<span style="color:#F9A825;font-weight:700;font-size:12px;white-space:nowrap">' + o.kmRecorridos.toLocaleString('es-GT') + ' km</span>' +
+        '<span style="color:#F9A825;font-weight:700;font-size:12px;white-space:nowrap">' + _kmRecorridosTxt(o) + '</span>' +
       '</div>';
     }
     html += '</div>';
