@@ -2724,6 +2724,31 @@ function _cotizMoHecha(o) {
 function _cotizManoObraCompleta(o) {
   return !!o && o.phase === 'pb' && _cotizMoHecha(o);
 }
+// Auditoria de agilidad del Asesor (27 nov 2026, pedido de Byron): tiempo desde que la mano de obra queda completa
+// hasta que la orden se MUEVE en TallerFLOW a Esperando autorizacion (no cuenta copiar/enviar el link). Devuelve la
+// hora (ms) en que quedo completa, tomando la mas temprana de esta estadia en Presup. M/O; 0 si no hay.
+function _cotizMoCompletaTs(o) {
+  if (!o || o.phase !== 'pb' || !_cotizMoHecha(o)) return 0;
+  var desde = (o.timestamps && o.timestamps.pb) || 0, min = 0;
+  (o.cotizaciones || []).forEach(function(c) {
+    if (!c || c.moCompleta === false) return;
+    var t = c.moTs || c.ts;
+    if (typeof t !== 'number' || t < desde) return;
+    if (!min || t < min) min = t;
+  });
+  return min;
+}
+// Deja en o.presupAutLog[] {moTs, eaTs, minutes} (minutos HABILES) y una linea en la bitacora. Devuelve los minutos.
+function _registrarTiempoPresupAut(o, moTs, eaTs) {
+  var min = Math.round(_minutosFase('pb', moTs, eaTs));
+  if (!o.presupAutLog) o.presupAutLog = [];
+  o.presupAutLog.push({moTs: moTs, eaTs: eaTs, minutes: min});
+  var dur = min < 1 ? 'menos de 1 min' : (min < 60 ? min + ' min' : (min / 60).toFixed(1) + ' h');
+  var hora = new Date(moTs).toLocaleString('es-GT', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
+  o.msgs = o.msgs || [];
+  o.msgs.push({who:'Sistema', txt:'&#9201; Mano de obra completada el ' + hora + '; la orden paso a Esperando autorizacion ' + dur + ' habiles despues', ts:Date.now(), type:'system'});
+  return min;
+}
 // Autorizacion del cliente segun cotizador/autorizaciones/{OT}: solo cuenta con clienteTs numerico y una
 // seleccion real (sel distinto de vacio / '{}': el Cotizador crea el nodo antes con sel '{}' para publicar el k).
 function _cotizAutorizadoDe(v) {
@@ -2848,12 +2873,15 @@ function _registrarCotizacion(o, url, who, prefijoMsg, moCompleta) {
   o.cotizaciones = o.cotizaciones || [];
   var previa = o.cotizaciones.find(function(c){ return c && c.url && _cotizMismoLink(c.url, url); });
   if (previa) {
-    var cambioMo = (moCompleta === true && previa.moCompleta !== true) ? (previa.moCompleta = true, true) : false;
+    // moTs (27 nov 2026): hora exacta en que la mano de obra QUEDO completa; si estaba guardada incompleta y ahora se
+    // completa, es la hora de ahora (no la del primer aviso). Un aviso viejo sin el campo conserva su ts.
+    var cambioMo = (moCompleta === true && previa.moCompleta !== true) ? ((previa.moCompleta === false ? previa.moTs = Date.now() : (previa.moTs = previa.moTs || previa.ts)), previa.moCompleta = true, true) : false;
     if (_cotizMarcarUltimo(o, previa) || cambioMo) save();
     toast('Esa cotizacion ya estaba en la orden'); return false;
   }
   var nuevaEnt = {url: url, ts: Date.now(), conEvento: true};
   if (typeof moCompleta === 'boolean') nuevaEnt.moCompleta = moCompleta;
+  if (moCompleta !== false) nuevaEnt.moTs = nuevaEnt.ts;
   o.cotizaciones.push(nuevaEnt);
   o.linkCotizacion = url;
   o.msgs = o.msgs || [];
@@ -7780,6 +7808,7 @@ function advance(id, newPhase) {
     if (phaseEntry.phase === 'det') phaseEntry.motivo = outgoingDetMotivo || null;
     o.phaseLog.push(phaseEntry);
   }
+  var moTsAuditoria = (o.phase === 'pb' && newPhase === 'ea') ? _cotizMoCompletaTs(o) : 0;
   o.phase = newPhase;
   o.sigs = {};
   o.sigsTs = {};
@@ -7805,6 +7834,7 @@ function advance(id, newPhase) {
   o.phaseStart = Date.now();
   o.msgs = o.msgs || [];
   o.msgs.push({who:who, txt: isReproceso ? ('&#9851; REPROCESO — Regresa a Trabajando (' + esc(o.tech) + ')') : ('Avance: ' + oldLbl + ' → ' + newLbl), ts:Date.now(), type:'system'});
+  if (moTsAuditoria && moTsAuditoria <= phaseTo) _registrarTiempoPresupAut(o, moTsAuditoria, phaseTo);
   // If tech made the change, flag it for jefe confirmation
   if (r && r.tec) {
     o.pendingConfirm = {by: who, phase: newPhase, label: newLbl, ts: Date.now()};
@@ -10660,6 +10690,9 @@ function updateAutorizBadge() {
 // que se activa el modo "quitar" con un enlace pequeno al pie; ademas pide
 // confirmacion por cada item y el modo se apaga al abrir/cerrar la ventana.
 var _autorizModoQuitar = false;
+// Seleccion para dar Vo.Bo. a varios de una vez (27 nov 2026, pedido de Byron): llave "tipo|idOrden|indice" -> true.
+// Se vacia al abrir/cerrar la ventana y se poda en cada redibujado (solo quedan los que siguen pendientes).
+var _autorizSel = {};
 
 // Minireporte de quejas del mes (17 nov 2026, pedido de Byron): se abre al tocar
 // la tarjeta "Quejas de clientes (mes)" del Reporte General, solo Jefe. Mismo
@@ -10902,14 +10935,14 @@ function _hayAdicionalesAutorizados(o) {
 }
 
 function openAutoriz() {
-  _autorizModoQuitar = false;
+  _autorizModoQuitar = false; _autorizSel = {};
   if (_AUTORIZ_ROLES_VISIBLES.indexOf(role) === -1) { toast('Solo el Jefe, Partes, Mensajero o Asesor pueden ver estas solicitudes'); return; }
   var t = document.getElementById('autoriz-modal-title');
   if (t) t.textContent = role === 'jefe' ? '🔒 Esperando tu autorizacion' : '📦 PENDIENTE DESPACHO';
   buildAutorizContent();
   document.getElementById('m-autoriz').classList.add('on');
 }
-function closeAutoriz() { _autorizModoQuitar = false; document.getElementById('m-autoriz').classList.remove('on'); }
+function closeAutoriz() { _autorizModoQuitar = false; _autorizSel = {}; document.getElementById('m-autoriz').classList.remove('on'); }
 
 function buildAutorizContent() {
   var body = document.getElementById('autoriz-body');
@@ -10922,6 +10955,19 @@ function buildAutorizContent() {
   }
   var html = '<div style="font-size:11px;color:var(--tx3);margin-bottom:10px">' +
     pend.length + (esJefe ? ' solicitud(es) de tecnicos esperando tu Vo.Bo.' : ' pedido(s) de bodega ya autorizados esperando despacho') + ' — de la mas antigua a la mas reciente.</div>';
+  if (esJefe) {
+    // Solo quedan seleccionados los que siguen pendientes (si otro equipo ya autorizo o quito uno, se descarta solo)
+    var selVigente = {}, nSel = 0;
+    for (var si = 0; si < pend.length; si++) {
+      var kSel = pend[si].tipo + '|' + pend[si].o.id + '|' + pend[si].ri;
+      if (_autorizSel[kSel]) { selVigente[kSel] = true; nSel++; }
+    }
+    _autorizSel = selVigente;
+    html += '<div style="position:sticky;top:0;z-index:2;background:var(--bg);padding:4px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+      '<label style="font-size:12px;color:var(--tx2);display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="autoriz-sel-todos"' + (nSel === pend.length ? ' checked' : '') + '> Seleccionar todos</label>' +
+      '<button id="btn-autoriz-masivo" style="font-size:11px;padding:6px 12px;border-radius:10px;border:1px solid var(--orbd);background:var(--or);color:#000;font-weight:700;cursor:pointer;white-space:nowrap' + (nSel ? '' : ';opacity:.45') + '">&#10003; Dar Vo.Bo. a los seleccionados (' + nSel + ')</button>' +
+    '</div>';
+  }
   for (var i = 0; i < pend.length; i++) {
     var p = pend[i];
     var esRep = p.tipo === 'repuesto';
@@ -10929,6 +10975,7 @@ function buildAutorizContent() {
     var vieja = p.ts && businessMinutes(p.ts, Date.now()) > 60;
     html += '<div style="background:var(--bg2);border:1px solid ' + (vieja ? 'var(--rd)' : 'var(--orbd)') + ';border-left:4px solid ' + (esRep ? 'var(--or)' : '#8B5CF6') + ';border-radius:var(--rs);padding:9px 11px;margin-bottom:8px">' +
       '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">' +
+        (esJefe ? '<input type="checkbox" class="chk-autoriz" data-key="' + p.tipo + '|' + p.o.id + '|' + p.ri + '"' + (_autorizSel[p.tipo + '|' + p.o.id + '|' + p.ri] ? ' checked' : '') + ' style="width:16px;height:16px;cursor:pointer">' : '') +
         '<span style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;padding:1px 7px;border-radius:8px;background:' + (esRep ? 'var(--orbg)' : '#2a1f3d') + ';color:' + (esRep ? 'var(--or)' : '#B794F6') + ';border:1px solid ' + (esRep ? 'var(--orbd)' : '#8B5CF6') + '">' + (esRep ? '&#128230; Repuesto' : '&#127981; Bodega') + '</span>' +
         '<span style="font-size:13px;font-weight:800;font-family:var(--mo)">' + esc(p.o.plate) + '</span>' +
         '<span style="font-size:11px;color:var(--tx2)">' + esc(p.o.model) + '</span>' +
@@ -10962,6 +11009,35 @@ function buildAutorizContent() {
     _autorizModoQuitar = !_autorizModoQuitar;
     buildAutorizContent();
   });
+  // Seleccion multiple: cada casilla actualiza el contador sin redibujar (no se pierde el desplazamiento)
+  var _refrescarMasivo = function() {
+    var n = 0; for (var k in _autorizSel) { if (_autorizSel[k]) n++; }
+    var bm = document.getElementById('btn-autoriz-masivo');
+    if (bm) { bm.innerHTML = '&#10003; Dar Vo.Bo. a los seleccionados (' + n + ')'; bm.style.opacity = n ? '1' : '.45'; }
+    var ta = document.getElementById('autoriz-sel-todos');
+    if (ta) ta.checked = (n === pend.length);
+  };
+  var chks = body.querySelectorAll('.chk-autoriz');
+  for (var ci = 0; ci < chks.length; ci++) {
+    chks[ci].addEventListener('change', function() {
+      var k = this.getAttribute('data-key');
+      if (this.checked) _autorizSel[k] = true; else delete _autorizSel[k];
+      _refrescarMasivo();
+    });
+  }
+  var selTodos = document.getElementById('autoriz-sel-todos');
+  if (selTodos) selTodos.addEventListener('change', function() {
+    var marcar = this.checked;
+    _autorizSel = {};
+    for (var ti = 0; ti < chks.length; ti++) {
+      chks[ti].checked = marcar;
+      if (marcar) _autorizSel[chks[ti].getAttribute('data-key')] = true;
+    }
+    _refrescarMasivo();
+  });
+  var btnMasivo = document.getElementById('btn-autoriz-masivo');
+  if (btnMasivo) btnMasivo.addEventListener('click', function() { _autorizarSeleccionados(); });
+
   var delBtns = body.querySelectorAll('.btn-autoriz-del');
   for (var di = 0; di < delBtns.length; di++) {
     (function(btn) {
@@ -11030,6 +11106,48 @@ function buildAutorizContent() {
       });
     })(btns[bi]);
   }
+}
+
+// Vo.Bo. de varios items a la vez (27 nov 2026, pedido de Byron): el Jefe revisa la lista, marca lo que si procede
+// (lo que no procede se quita con la opcion de siempre) y autoriza todo junto. Solo Jefe, pide confirmacion, un solo
+// save(); salta lo que otro equipo ya autorizo/despacho o quito. Misma marca que el boton individual (vobo + voboTs +
+// linea en la bitacora de cada orden), pero UNA campanita por orden y tipo en vez de una por item.
+function _autorizarSeleccionados() {
+  if (role !== 'jefe') { toast('Solo el Jefe de taller puede dar el Vo.Bo.'); return; }
+  var llaves = Object.keys(_autorizSel).filter(function(k) { return _autorizSel[k]; });
+  if (!llaves.length) { toast('Marca primero los items a autorizar'); return; }
+  var vigentes = {};
+  _getPendingAutorizaciones().forEach(function(p) { vigentes[p.tipo + '|' + p.o.id + '|' + p.ri] = p; });
+  var lista = llaves.filter(function(k) { return !!vigentes[k]; });
+  if (!lista.length) { toast('Esos items ya no estan pendientes'); _autorizSel = {}; buildAutorizContent(); return; }
+  var ordenes = {};
+  lista.forEach(function(k) { ordenes[vigentes[k].o.id] = true; });
+  if (!confirm('¿Dar Vo.Bo. a ' + lista.length + ' item(s) de ' + Object.keys(ordenes).length + ' orden(es)?\n\nNo se puede deshacer desde aqui.')) return;
+  var who = ROLES[role] ? ROLES[role].label : role;
+  var ahora = Date.now(), porGrupo = {};
+  lista.forEach(function(k) {
+    var p = vigentes[k], ox = p.o, it = p.tipo === 'repuesto' ? ox.repuestos[p.ri] : ox.bodega[p.ri];
+    if (!it || it.vobo || it.despachado) return;
+    it.vobo = true;
+    it.voboTs = ahora;
+    ox.msgs = ox.msgs || [];
+    ox.msgs.push({who:who, txt:'&#10003; Vo.Bo. Jefe' + (p.tipo === 'repuesto' ? '' : ' (bodega)') + ': "' + esc(it.desc) + '"', ts:ahora, type:'system'});
+    var g = p.tipo + '|' + ox.id;
+    if (!porGrupo[g]) porGrupo[g] = {o: ox, tipo: p.tipo, n: 0, ultimo: ''};
+    porGrupo[g].n++;
+    porGrupo[g].ultimo = it.desc;
+  });
+  var total = 0;
+  Object.keys(porGrupo).forEach(function(g) {
+    var x = porGrupo[g];
+    total += x.n;
+    addNotif((x.tipo === 'repuesto' ? 'Repuestos autorizados en ' : 'Solicitudes de bodega autorizadas en ') + x.o.plate + ': ' + (x.n === 1 ? x.ultimo : x.n + ' items'), x.o.id);
+  });
+  _autorizSel = {};
+  save();
+  toast(total + ' Vo.Bo. otorgados');
+  buildAutorizContent();
+  updateNDot();
 }
 
 function openAvisoLav() {
