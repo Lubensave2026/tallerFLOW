@@ -10757,6 +10757,9 @@ function updateRepsVoboBadge() {
 function updateRepPartsBadge() {
   var badge = document.getElementById('repparts-count');
   if (!badge) return;
+  // Mario (partes) y William (mensajero) ya tienen el boton PENDIENTE DESPACHO con esta misma cuenta (28 nov 2026, pedido de Byron):
+  // aqui el numero quedaba duplicado, asi que no se dibuja para ellos. El Jefe y el Asesor no cambian.
+  if (role === 'partes' || role === 'mensajero') { badge.className = ''; badge.style.display = 'none'; return; }
   var pending = getBodegaRows().filter(function(r){ return !r.item.despachado; }).length;
   if (pending > 0) {
     badge.textContent = String(pending);
@@ -10827,19 +10830,30 @@ var _AUTORIZ_ROLES_VISIBLES = ['jefe', 'partes', 'mensajero', 'asesor'];
 // que espera SU Vo.Bo. Solo bodega, no repuestos (no tienen casilla de
 // despachado).
 function _getPendingDespachos() {
-  return getBodegaRows().filter(function(r){ return !r.item.despachado; }).map(function(r) {
+  // Tecnicos (28 nov 2026, pedido de Byron): ven el mismo aviso pero SOLO con los despachos de SUS vehiculos (titular o apoyo),
+  // para tener a la mano la evidencia de lo que Mario o William no han despachado.
+  var rT = ROLES[role], soloMios = !!(rT && rT.tec && rT.tn);
+  return getBodegaRows().filter(function(r){
+    if (r.item.despachado) return false;
+    return !soloMios || r.o.tech === rT.tn || r.o.tech2 === rT.tn;
+  }).map(function(r) {
     var cant = r.item.cantidad ? r.item.cantidad + ' — ' : '';
     return {tipo: 'despacho', o: r.o, ri: r.idx, desc: cant + r.item.desc +
       (r.item.especificacion ? ' (' + r.item.especificacion + ')' : ''), ts: r.item.voboTs || r.item.ts || 0, by: r.item.by || ''};
   }).sort(function(a, b){ return a.ts - b.ts; });
+}
+// Quien ve el boton PENDIENTE DESPACHO / Esperando autorizacion: los 4 roles de siempre mas los tecnicos (solo lo suyo).
+function _puedeVerAutoriz() {
+  return _AUTORIZ_ROLES_VISIBLES.indexOf(role) !== -1 || !!(ROLES[role] && ROLES[role].tec);
 }
 
 function updateAutorizBadge() {
   var btn = document.getElementById('btn-autoriz');
   var badge = document.getElementById('autoriz-count');
   if (!btn || !badge) return;
-  if (_AUTORIZ_ROLES_VISIBLES.indexOf(role) === -1) { btn.style.display = 'none'; return; }
+  if (!_puedeVerAutoriz()) { btn.style.display = 'none'; return; }
   var esJefe = role === 'jefe';
+  var esTecAv = !!(ROLES[role] && ROLES[role].tec);
   var pend = esJefe ? _getPendingAutorizaciones() : _getPendingDespachos();
   if (!pend.length) {
     btn.style.display = 'none';
@@ -10859,10 +10873,11 @@ function updateAutorizBadge() {
   var hasOld = pend.some(function(p) { return p.ts && businessMinutes(p.ts, Date.now()) > 60; });
   // Para quien despacha el aviso siempre titila (es una alerta de trabajo
   // pendiente); para el Jefe solo si algo lleva mas de 1 hora esperando.
-  var titila = hasOld || !esJefe;
+  // El tecnico solo ve lo suyo: titila unicamente cuando algo lleva mas de 1 hora habil sin despacharse (ahi es cuando sirve la evidencia).
+  var titila = hasOld || (!esJefe && !esTecAv);
   badge.className = 'nb-dot on' + (titila ? ' sig-urgent' : '');
   badge.style.background = titila ? 'var(--rd)' : 'var(--or)';
-  btn.title = !esJefe ? 'PENDIENTE DESPACHO: material de bodega autorizado que falta despachar' : hasOld
+  btn.title = esTecAv ? 'PENDIENTE DESPACHO: material de bodega de tus vehiculos, ya autorizado, que falta despachar' : !esJefe ? 'PENDIENTE DESPACHO: material de bodega autorizado que falta despachar' : hasOld
     ? (esJefe ? '⚠ Hay solicitudes de tecnicos esperando tu Vo.Bo. hace mas de 1 hora' : '⚠ Hay solicitudes esperando el Vo.Bo. del Jefe hace mas de 1 hora')
     : (esJefe ? 'Solicitudes de tecnicos esperando tu Vo.Bo.' : 'Solicitudes esperando el Vo.Bo. del Jefe');
   // Si el panel esta abierto, refrescarlo tambien — asi una solicitud que
@@ -11124,9 +11139,9 @@ function _hayAdicionalesAutorizados(o) {
 
 function openAutoriz() {
   _autorizModoQuitar = false; _autorizSel = {};
-  if (_AUTORIZ_ROLES_VISIBLES.indexOf(role) === -1) { toast('Solo el Jefe, Partes, Mensajero o Asesor pueden ver estas solicitudes'); return; }
+  if (!_puedeVerAutoriz()) { toast('Solo el Jefe, Partes, Mensajero, Asesor o los tecnicos pueden ver estas solicitudes'); return; }
   var t = document.getElementById('autoriz-modal-title');
-  if (t) t.textContent = role === 'jefe' ? '🔒 Esperando tu autorizacion' : '📦 PENDIENTE DESPACHO';
+  if (t) t.textContent = role === 'jefe' ? '🔒 Esperando tu autorizacion' : (ROLES[role] && ROLES[role].tec) ? '📦 MIS DESPACHOS PENDIENTES' : '📦 PENDIENTE DESPACHO';
   buildAutorizContent();
   document.getElementById('m-autoriz').classList.add('on');
 }
@@ -11142,7 +11157,7 @@ function buildAutorizContent() {
     return;
   }
   var html = '<div style="font-size:11px;color:var(--tx3);margin-bottom:10px">' +
-    pend.length + (esJefe ? ' solicitud(es) de tecnicos esperando tu Vo.Bo.' : ' pedido(s) de bodega ya autorizados esperando despacho') + ' — de la mas antigua a la mas reciente.</div>';
+    pend.length + (esJefe ? ' solicitud(es) de tecnicos esperando tu Vo.Bo.' : (ROLES[role] && ROLES[role].tec) ? ' pedido(s) de bodega de tus vehiculos, ya autorizados, esperando despacho (con la fecha y hora del Vo.Bo. como constancia)' : ' pedido(s) de bodega ya autorizados esperando despacho') + ' — de la mas antigua a la mas reciente.</div>';
   if (esJefe) {
     // Solo quedan seleccionados los que siguen pendientes (si otro equipo ya autorizo o quito uno, se descarta solo)
     var selVigente = {}, nSel = 0;
@@ -11172,7 +11187,10 @@ function buildAutorizContent() {
         '<span style="font-size:10px;color:' + (vieja ? 'var(--rd)' : 'var(--tx3)') + ';margin-left:auto;font-weight:' + (vieja ? '700' : '400') + '">&#9201; ' + espera + '</span>' +
       '</div>' +
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
-        '<div style="font-size:12px;color:var(--tx);min-width:0">' + p.desc + '</div>' +
+        '<div style="font-size:12px;color:var(--tx);min-width:0">' + p.desc +
+          // Constancia para el tecnico: cuando se autorizo (el reloj de arriba cuenta desde ahi).
+          ((!esJefe && p.tipo === 'despacho' && p.ts && ROLES[role] && ROLES[role].tec) ? '<div style="font-size:10px;color:var(--tx3);margin-top:2px">Autorizado el ' + new Date(p.ts).toLocaleString('es-GT', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'}) + '</div>' : '') +
+        '</div>' +
         (esJefe
           ? '<span style="display:flex;align-items:center;gap:6px">' +
             (_autorizModoQuitar ? '<button class="btn-autoriz-del" data-tipo="' + p.tipo + '" data-oid="' + p.o.id + '" data-ri="' + p.ri + '" title="Quitar este item (no procede)" style="background:none;border:1px solid var(--rd);color:var(--rd);border-radius:8px;padding:4px 8px;font-size:11px;cursor:pointer;line-height:1">&#x2715;</button>' : '') +
