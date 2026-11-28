@@ -10757,9 +10757,9 @@ function updateRepsVoboBadge() {
 function updateRepPartsBadge() {
   var badge = document.getElementById('repparts-count');
   if (!badge) return;
-  // Mario (partes) y William (mensajero) ya tienen el boton PENDIENTE DESPACHO con esta misma cuenta (28 nov 2026, pedido de Byron):
-  // aqui el numero quedaba duplicado, asi que no se dibuja para ellos. El Jefe y el Asesor no cambian.
-  if (role === 'partes' || role === 'mensajero') { badge.className = ''; badge.style.display = 'none'; return; }
+  // Mario (partes), William (mensajero) y el Asesor ya tienen el boton PENDIENTE DESPACHO con esta misma cuenta (28 nov 2026, pedido de Byron):
+  // aqui el numero quedaba duplicado, asi que no se dibuja para ellos. El Jefe no cambia.
+  if (role === 'partes' || role === 'mensajero' || role === 'asesor') { badge.className = ''; badge.style.display = 'none'; return; }
   var pending = getBodegaRows().filter(function(r){ return !r.item.despachado; }).length;
   if (pending > 0) {
     badge.textContent = String(pending);
