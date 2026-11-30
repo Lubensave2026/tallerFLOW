@@ -2244,9 +2244,15 @@ var CATALOGO_BODEGA_URL = 'https://us-central1-lube-n-save-flow.cloudfunctions.n
 // solo uso en puente/tokens/{jti}, y la app lo valida y lo borra desde su
 // servidor, confirmando que la orden siga en 'ab' y que el tecnico siga
 // siendo el titular. La app nunca escribe dentro de taller/*.
-var HERRAMIENTAS_URL = '';
+var HERRAMIENTAS_URL = 'https://prestamo-herramientas-lns.web.app';
+// PRUEBA CONJUNTA (30 nov 2026): mientras estas listas tengan algo, el boton solo aparece para ese tecnico (llave de
+// ROLES) y solo en esa orden (No. OT). Vaciarlas ([]) = sin filtro (todos los titulares). Se quitan al confirmar la prueba.
+var HERRAMIENTAS_PRUEBA_TEC = ['tec_gerson'];
+var HERRAMIENTAS_PRUEBA_OT = ['5301'];
 function _puedeHerramientas(o) {
   var r = role ? ROLES[role] : null;
+  if (HERRAMIENTAS_PRUEBA_TEC.length && HERRAMIENTAS_PRUEBA_TEC.indexOf(role) === -1) return false;
+  if (HERRAMIENTAS_PRUEBA_OT.length && (!o || HERRAMIENTAS_PRUEBA_OT.indexOf(String(o.ot)) === -1)) return false;
   return !!(HERRAMIENTAS_URL && o && r && r.tec && r.tn && o.tech === r.tn && o.phase === 'ab');
 }
 function _nuevoJti() {
