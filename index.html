@@ -9144,9 +9144,10 @@ function buildRepContent() {
     // Modo Proyeccion (solo Jefe): la tarjeta suma unicamente las ordenes que el Jefe marco.
     var proyOn = _repProyActivo();
     var proyT = proyOn ? _repProyTotales() : null;
-    // Suma (1 dic 2026): con la proyeccion encendida y viendo el mes en curso, junto a cada cifra azul va, entre parentesis y en gris,
-    // lo proyectado + lo ya cerrado del mes. En un mes pasado no aplica (no se proyecta sobre un mes ya cerrado).
-    _repProyBase = {total: semCerradoData.totalFact || 0, mo: semCerradoData.totalMO || 0, activo: !!semCerradoData.isCurrentMonth};
+    // Suma (1 dic 2026): con la proyeccion encendida, junto a cada cifra azul va, entre parentesis y en gris, lo proyectado + lo ya
+    // cerrado del mes que se ve en "Ya cerrado", SOLO si es el mes en curso o el inmediato anterior (el que se esta cerrando en los
+    // primeros dias del siguiente). De dos meses atras no aplica: no tiene sentido proyectar sobre un mes ya cerrado hace rato.
+    _repProyBase = {total: semCerradoData.totalFact || 0, mo: semCerradoData.totalMO || 0, activo: _repCerradoMonthOffset <= 1, mes: monthLabelCerrado};
     var proySuma = proyOn && _repProyBase.activo;
     html += '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
       '<div id="rep-pot-card" style="flex:1;min-width:220px;background:var(--bg3);border:1px solid ' + (proyOn ? '#3D7EFF' : 'var(--bd)') + ';border-radius:var(--r);padding:10px 16px">' +
@@ -16065,8 +16066,8 @@ function _repProyTotales() {
   return {total: total, mo: mo, n: n};
 }
 function _repProyEtiqueta(n) { return '&#128200; Proyeccion (' + n + (n === 1 ? ' orden marcada)' : ' ordenes marcadas)'); }
-var _repProyBase = {total: 0, mo: 0, activo: false};
-function _repProySumaHtml(id, n) { return '<div id="' + id + '" title="Lo proyectado mas lo ya cerrado este mes" style="font-size:12px;font-weight:600;color:var(--tx2)">(' + _repProyFmtQ(n) + ')</div>'; }
+var _repProyBase = {total: 0, mo: 0, activo: false, mes: ''};
+function _repProySumaHtml(id, n) { return '<div id="' + id + '" title="Lo proyectado mas lo ya cerrado en ' + esc(_repProyBase.mes) + '" style="font-size:12px;font-weight:600;color:var(--tx2)">(' + _repProyFmtQ(n) + ')</div>'; }
 function _repProyFmtQ(n) { return 'Q.' + n.toLocaleString('es-GT', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
 function _repProyActualizarTarjeta() {
   var t = _repProyTotales();
