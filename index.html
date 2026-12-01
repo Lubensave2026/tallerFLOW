@@ -9144,12 +9144,16 @@ function buildRepContent() {
     // Modo Proyeccion (solo Jefe): la tarjeta suma unicamente las ordenes que el Jefe marco.
     var proyOn = _repProyActivo();
     var proyT = proyOn ? _repProyTotales() : null;
+    // Suma (1 dic 2026): con la proyeccion encendida y viendo el mes en curso, junto a cada cifra azul va, entre parentesis y en gris,
+    // lo proyectado + lo ya cerrado del mes. En un mes pasado no aplica (no se proyecta sobre un mes ya cerrado).
+    _repProyBase = {total: semCerradoData.totalFact || 0, mo: semCerradoData.totalMO || 0, activo: !!semCerradoData.isCurrentMonth};
+    var proySuma = proyOn && _repProyBase.activo;
     html += '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
       '<div id="rep-pot-card" style="flex:1;min-width:220px;background:var(--bg3);border:1px solid ' + (proyOn ? '#3D7EFF' : 'var(--bd)') + ';border-radius:var(--r);padding:10px 16px">' +
         '<div id="rep-pot-label" style="font-size:10px;color:' + (proyOn ? '#3D7EFF' : 'var(--tx3)') + ';text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">' + (proyOn ? _repProyEtiqueta(proyT.n) : '&#128181; Facturacion potencial (' + conMonto + ' de ' + active + ' ordenes activas con monto)') + '</div>' +
         '<div style="display:flex;gap:16px">' +
-          '<div><div id="rep-pot-total" style="font-size:18px;font-weight:700;color:' + (proyOn ? '#3D7EFF' : 'var(--tx2)') + '">' + fmtQ2(proyOn ? proyT.total : potTotal) + '</div><div style="font-size:10px;color:var(--tx3)">Total autorizado</div></div>' +
-          '<div><div id="rep-pot-mo" style="font-size:18px;font-weight:700;color:' + (proyOn ? '#3D7EFF' : 'var(--tx2)') + '">' + fmtQ2(proyOn ? proyT.mo : potMO) + '</div><div style="font-size:10px;color:var(--tx3)">Mano de obra</div></div>' +
+          '<div><div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap"><div id="rep-pot-total" style="font-size:18px;font-weight:700;color:' + (proyOn ? '#3D7EFF' : 'var(--tx2)') + '">' + fmtQ2(proyOn ? proyT.total : potTotal) + '</div>' + (proySuma ? _repProySumaHtml('rep-pot-total-sum', proyT.total + _repProyBase.total) : '') + '</div><div style="font-size:10px;color:var(--tx3)">Total autorizado</div></div>' +
+          '<div><div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap"><div id="rep-pot-mo" style="font-size:18px;font-weight:700;color:' + (proyOn ? '#3D7EFF' : 'var(--tx2)') + '">' + fmtQ2(proyOn ? proyT.mo : potMO) + '</div>' + (proySuma ? _repProySumaHtml('rep-pot-mo-sum', proyT.mo + _repProyBase.mo) : '') + '</div><div style="font-size:10px;color:var(--tx3)">Mano de obra</div></div>' +
         '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:220px;background:var(--bg3);border:1px solid var(--bd);border-radius:var(--r);padding:10px 16px">' +
@@ -16061,6 +16065,8 @@ function _repProyTotales() {
   return {total: total, mo: mo, n: n};
 }
 function _repProyEtiqueta(n) { return '&#128200; Proyeccion (' + n + (n === 1 ? ' orden marcada)' : ' ordenes marcadas)'); }
+var _repProyBase = {total: 0, mo: 0, activo: false};
+function _repProySumaHtml(id, n) { return '<div id="' + id + '" title="Lo proyectado mas lo ya cerrado este mes" style="font-size:12px;font-weight:600;color:var(--tx2)">(' + _repProyFmtQ(n) + ')</div>'; }
 function _repProyFmtQ(n) { return 'Q.' + n.toLocaleString('es-GT', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
 function _repProyActualizarTarjeta() {
   var t = _repProyTotales();
@@ -16068,6 +16074,9 @@ function _repProyActualizarTarjeta() {
   if (l) l.innerHTML = _repProyEtiqueta(t.n);
   if (a) a.textContent = _repProyFmtQ(t.total);
   if (b) b.textContent = _repProyFmtQ(t.mo);
+  var sa = document.getElementById('rep-pot-total-sum'), sb = document.getElementById('rep-pot-mo-sum');
+  if (sa) sa.textContent = '(' + _repProyFmtQ(t.total + _repProyBase.total) + ')';
+  if (sb) sb.textContent = '(' + _repProyFmtQ(t.mo + _repProyBase.mo) + ')';
 }
 function repProyMark(oid, checked) {
   if (checked) _repProy.marks[oid] = true; else delete _repProy.marks[oid];
