@@ -2473,6 +2473,7 @@ function _aplicarResultadoCotizador(d) {
     // 27 nov 2026: lo identico a lo ya escrito en la orden no se agrega; queda constancia con los nombres (hasta 8).
     var _omTxt = (resL.omit > 0) ? (resL.omit + ' renglon(es) ya estaban escritos en la orden y no se agregaron: ' + resL.omitidos.slice(0, 8).join(', ') + (resL.omitidos.length > 8 ? ' y ' + (resL.omitidos.length - 8) + ' mas' : '')) : '';
     if (_omTxt) orr.msgs.push({who: quienRes, txt: '&#128203; Listados autorizados por el cliente: ' + _omTxt, ts: Date.now(), type: 'system'});
+    if (resL.bod > 0) orr.msgs.push({who: quienRes, txt: '&#128230; ' + resL.bod + ' material(es) de Despacho Bodega agregado(s) desde los listados del Cotizador (codigo identificado automaticamente)', ts: Date.now(), type: 'system'});
     if (resL.rep + resL.mo > 0) {
       // 13 nov 2026 (pedido de Byron): el aviso es corto, sin el listado renglon por renglon (se ve en "Repuestos y Subcontratos").
       orr.msgs.push({who: quienRes, txt: '&#128203; Listados autorizados por el cliente: ' + resL.rep + ' repuesto(s) y ' + resL.mo + ' de mano de obra agregados, pendientes del Vo.Bo. del Jefe' + (resL.ya ? ' (' + resL.ya + ' ya estaban y no se repitieron)' : '') + '. Revisalos en Repuestos y Subcontratos', ts: Date.now(), type: 'system'});
@@ -2559,6 +2560,16 @@ function _agregarListadosCotizador(o, listas) {
     if (vistos.r[hk] <= (ag.r[hk] || 0)) { res.ya++; return; }
     ag.r[hk] = vistos.r[hk];
     if (absorber(o.repuestos, usados.r, [_cotizClave(r.desc)], r.cantidad, r.especificacion)) { res.omit++; res.omitidos.push(r.desc); return; }
+    // 2 dic 2026 (pedido de Byron): un material de bodega de codigo fijo conocido (Wipe, Brake cleaner, etc.) va directo a
+    // Despacho Bodega, igual que al pegar una lista; si la orden ya tiene ese codigo en Bodega no se repite.
+    var matchBodC = (typeof _MATERIALES_BODEGA_CODIGO_FIJO !== 'undefined') ? _MATERIALES_BODEGA_CODIGO_FIJO[String(r.desc || '').trim().toLowerCase()] : null;
+    if (matchBodC) {
+      o.bodega = o.bodega || [];
+      if (o.bodega.some(function(b) { return b && b.codigo === esc(matchBodC.codigo); })) { res.omit++; res.omitidos.push(r.desc); return; }
+      o.bodega.push({cantidad: r.cantidad ? esc(String(r.cantidad)) : '', desc: esc(matchBodC.desc), codigo: esc(matchBodC.codigo), by: 'Cotizador', ts: ahora, vobo: false, despachado: false, desdeCotizador: true});
+      res.bod = (res.bod || 0) + 1;
+      return;
+    }
     var it = {desc: r.desc, ck1: false, ck2: false, ck3: false, by: 'Cotizador', ts: ahora, origen: 'local', addedByTec: true, desdeCotizador: true};
     if (r.cantidad) it.cantidad = r.cantidad;
     if (r.especificacion) it.especificacion = r.especificacion;
@@ -3253,7 +3264,7 @@ function _esRepuestoConvertibleABodega(desc) {
 function _bodCatalogoConvertible(descRepuesto, searchTerm) {
   var t = _sinTildesCv(descRepuesto);
   var grupo = REPUESTOS_CONVERTIBLES_A_BODEGA.filter(function(palabras) { return _grupoCoincideCv(palabras, t); })[0];
-  if (!grupo) return [];
+  if (!grupo) return _buscarEnCatalogoBodega(searchTerm); // 2 dic 2026: renglon del Cotizador sin palabra clave conocida -> busqueda libre
   var q = (searchTerm || '').trim().toLowerCase();
   return (_catalogoBodega.items || []).filter(function(it) {
     var texto = _sinTildesCv((it.nombre || '') + ' ' + (it.sku || '') + ' ' + (it.categoria || ''));
@@ -14625,7 +14636,7 @@ function buildRepsContent() {
         // aplica, Jefe o Partes lo pasan a Bodega para que descargue
         // inventario automaticamente, en vez de quedarse como repuesto
         // generico sin codigo. No tiene sentido si ya quedo instalado.
-        ((role === 'jefe' || role === 'partes') && !rep.ck3 && _esRepuestoConvertibleABodega(rep.desc)
+        ((role === 'jefe' || role === 'partes') && !rep.ck3 && (_esRepuestoConvertibleABodega(rep.desc) || rep.desdeCotizador)
           ? '<div style="margin-top:6px"><button class="btn-rep-convertir-bod" data-oid="' + o.id + '" data-ri="' + ri + '" style="font-size:10px;padding:4px 10px;border-radius:10px;border:1px solid #8B5CF6;background:rgba(139,92,246,.12);color:#B794F6;font-weight:600;cursor:pointer">&#128230; Cambiar a Despacho Bodega</button></div>'
           : '') +
       '</div>';
