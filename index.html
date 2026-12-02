@@ -14156,10 +14156,28 @@ function _comisionAdelantada(o, tecName, yearTarget, monthTarget) {
     if (!(v >= 0) || isNaN(v)) return;
     if (ym === ymT) reEntra += v; else reSale += v;
   });
+  // 2 dic 2026 (orden 5519): si la comision se cuenta en un mes POSTERIOR al del cierre/facturacion, las horas
+  // TRABAJADAS se mueven junto con las pagadas, en la misma proporcion (para que el mes nuevo muestre productividad).
+  // Solo en ese caso (hacia adelante) y solo si no hay horas escritas a mano para ese mes y tecnico (horasTrabMes manda).
+  var cierreMs = (o.phase === 'cer' && o.timestamps && o.timestamps.cer) ? o.timestamps.cer : (o.horasFacturadoSnapshot && o.horasFacturadoSnapshot.ts) || 0;
+  var baseHoras = null;
   (o.trabajos || []).forEach(function(tw) {
     if (!tw.comisionTs || tw.tecnico !== tecName) return;
     var h = parseFloat(tw.horas) || 0, d = new Date(tw.comisionTs);
     if (d.getFullYear() === yearTarget && d.getMonth() === monthTarget) entra += h; else sale += h;
+    if (cierreMs && h > 0) {
+      var c = new Date(cierreMs), ymTw = d.getFullYear() + '-' + (d.getMonth() < 9 ? '0' : '') + (d.getMonth() + 1);
+      var adelante = (d.getFullYear() * 12 + d.getMonth()) > (c.getFullYear() * 12 + c.getMonth());
+      if (adelante && !(hm[ymTw] && hm[ymTw][tecName] != null)) {
+        if (!baseHoras) {
+          var fz = o.horasFacturadoSnapshot && o.horasFacturadoSnapshot.porTecnico && o.horasFacturadoSnapshot.porTecnico[tecName];
+          var lv = (typeof calcTecHoras === 'function') ? calcTecHoras(o, tecName) : null;
+          baseHoras = {real: fz ? Math.max(fz.real || 0, lv ? lv.real : 0) : (lv ? lv.real : 0), flat: fz ? Math.max(fz.flat || 0, lv ? lv.flat : 0) : (lv ? lv.flat : 0)};
+        }
+        var parte = baseHoras.flat > 0 ? Math.min(1, h / baseHoras.flat) * baseHoras.real : 0;
+        if (d.getFullYear() === yearTarget && d.getMonth() === monthTarget) reEntra += parte; else reSale += parte;
+      }
+    }
   });
   return {entra: entra, sale: sale, reEntra: reEntra, reSale: reSale};
 }
