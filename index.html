@@ -5463,7 +5463,7 @@ function openDrw(id) {
         ' · ' + msgTs(tw.ts) + (tw.verificado ? ' · <span style="color:var(--gn)">&#10003; Realizado</span>' : '') +
         ((parseFloat(tw.tiempoEstimado) || 0) > 0 ? ' · Tiempo estimado ' + parseFloat(tw.tiempoEstimado).toFixed(2).replace('.', ',') + ' hrs' : '') +
         (verPagado && tw.pagadoTs ? ' · <span style="color:var(--gn);font-weight:700">&#128176; Pagado ' + _fmtPagadoFecha(tw.pagadoTs) + '</span>' : '') +
-        (role === 'jefe' && tw.pagadoTs && _comisionMesDifiere(tw) ? ' <button class="btn-trab-comes" data-ti="' + twi2 + '" title="La comision de esta linea cuenta en el mes de su fecha de pago, no en el mes en que cierra la orden" style="font-size:10px;padding:1px 7px;border-radius:8px;cursor:pointer;border:1px solid ' + (tw.comisionTs ? 'var(--gn)' : 'var(--bd)') + ';background:' + (tw.comisionTs ? 'var(--gnbg)' : 'none') + ';color:' + (tw.comisionTs ? 'var(--gn)' : 'var(--tx3)') + '">' + (tw.comisionTs ? '&#10003; Comision en ' : 'Contar comision en ') + _mesCortoTs(tw.pagadoTs) + '</button>' : '') +
+        (role === 'jefe' && tw.pagadoTs && (_comisionMesDifiere(tw) || _comisionDifiereDelCierre(tw, o)) ?' <button class="btn-trab-comes" data-ti="' + twi2 + '" title="La comision de esta linea cuenta en el mes de su fecha de pago, no en el mes en que cierra la orden" style="font-size:10px;padding:1px 7px;border-radius:8px;cursor:pointer;border:1px solid ' + (tw.comisionTs ? 'var(--gn)' : 'var(--bd)') + ';background:' + (tw.comisionTs ? 'var(--gnbg)' : 'none') + ';color:' + (tw.comisionTs ? 'var(--gn)' : 'var(--tx3)') + '">' + (tw.comisionTs ? '&#10003; Comision en ' : 'Contar comision en ') + _mesCortoTs(tw.pagadoTs) + '</button>' : '') +
       '</div>' +
     '</div>';
   }
@@ -14136,6 +14136,15 @@ function _mesCortoTs(ts) {
 function _comisionMesDifiere(tw) {
   var d = new Date(tw.pagadoTs), n = new Date();
   return !(d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth());
+}
+// 2 dic 2026 (pedido de Byron): orden cerrada/facturada en un mes (30 nov) pero trabajada y pagada en el mes
+// en curso (1 dic). El boton "Contar comision en <mes>" antes solo salia si la fecha de pago NO era el mes en
+// curso; ahora tambien sale cuando la fecha de pago cae en un mes distinto al del cierre de la orden. Es solo
+// agregar el boton: lo que ya salia sigue saliendo y la logica de conteo por mes no cambia.
+function _comisionDifiereDelCierre(tw, o) {
+  if (!tw || !tw.pagadoTs || !o || o.phase !== 'cer' || !o.timestamps || !o.timestamps.cer) return false;
+  var d = new Date(tw.pagadoTs), c = new Date(o.timestamps.cer);
+  return !(d.getFullYear() === c.getFullYear() && d.getMonth() === c.getMonth());
 }
 // {entra: horas de comision de este tecnico con comisionTs EN ese mes, sale: las que tienen comisionTs en OTRO mes}
 function _comisionAdelantada(o, tecName, yearTarget, monthTarget) {
