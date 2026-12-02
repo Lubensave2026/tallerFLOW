@@ -5042,7 +5042,7 @@ function openDrw(id) {
         {label:'Solicitud creada', ts:rep.ts, endTs:rep.ck1ts||null},
         {label:'Mensajero confirma', ts:rep.ck1ts||null, endTs:rep.ck2ts||null},
         {label:'Partes confirma', ts:rep.ck2ts||null, endTs:rep.ck3ts||null},
-        {label:'Instalado', ts:rep.ck3ts||null, endTs:null}
+        {label:'Recibido/comparado/realizado', ts:rep.ck3ts||null, endTs:null}
       ];
       for (var sti = 0; sti < steps.length; sti++) {
         var st = steps[sti];
@@ -5086,7 +5086,7 @@ function openDrw(id) {
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button class="btn-rep-ck" data-ri="' + ri + '" data-ck="ck1"' + (voboBlocksCk1 ? ' disabled title="Falta el Vo.Bo. del Jefe"' : '') + ' style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid ' + (rep.ck1 ? 'var(--gnbd)' : 'var(--bd)') + ';background:' + (rep.ck1 ? 'var(--gnbg)' : 'var(--bg4)') + ';color:' + (rep.ck1 ? 'var(--gn)' : (voboBlocksCk1 ? 'var(--tx3)' : 'var(--tx3)')) + ';cursor:' + (voboBlocksCk1 ? 'not-allowed' : 'pointer') + (voboBlocksCk1 ? ';opacity:.5' : '') + '">' + (rep.ck1 ? '&#10003;' : '&#9675;') + ' Mensajero</button>' +
           '<button class="btn-rep-ck" data-ri="' + ri + '" data-ck="ck2" style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid ' + (rep.ck2 ? 'var(--gnbd)' : 'var(--bd)') + ';background:' + (rep.ck2 ? 'var(--gnbg)' : 'var(--bg4)') + ';color:' + (rep.ck2 ? 'var(--gn)' : 'var(--tx3)') + ';cursor:pointer">' + (rep.ck2 ? '&#10003;' : '&#9675;') + ' Partes</button>' +
-          '<button class="btn-rep-ck" data-ri="' + ri + '" data-ck="ck3" style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid ' + (rep.ck3 ? 'var(--gnbd)' : 'var(--bd)') + ';background:' + (rep.ck3 ? 'var(--gnbg)' : 'var(--bg4)') + ';color:' + (rep.ck3 ? 'var(--gn)' : 'var(--tx3)') + ';cursor:pointer">' + (rep.ck3 ? '&#10003;' : '&#9675;') + ' Instalado</button>' +
+          '<button class="btn-rep-ck" data-ri="' + ri + '" data-ck="ck3" style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid ' + (rep.ck3 ? 'var(--gnbd)' : 'var(--bd)') + ';background:' + (rep.ck3 ? 'var(--gnbg)' : 'var(--bg4)') + ';color:' + (rep.ck3 ? 'var(--gn)' : 'var(--tx3)') + ';cursor:pointer">' + (rep.ck3 ? '&#10003;' : '&#9675;') + ' Recibido/comparado/realizado</button>' +
         '</div>'
       :
         // Para todos los demas roles, esta seccion es solo informativa — la
@@ -5094,7 +5094,7 @@ function openDrw(id) {
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<span style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid var(--bd);background:var(--bg4);color:' + (rep.ck1 ? 'var(--gn)' : 'var(--tx3)') + '">' + (rep.ck1 ? '&#10003;' : '&#9675;') + ' Mensajero</span>' +
           '<span style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid var(--bd);background:var(--bg4);color:' + (rep.ck2 ? 'var(--gn)' : 'var(--tx3)') + '">' + (rep.ck2 ? '&#10003;' : '&#9675;') + ' Partes</span>' +
-          '<span style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid var(--bd);background:var(--bg4);color:' + (rep.ck3 ? 'var(--gn)' : 'var(--tx3)') + '">' + (rep.ck3 ? '&#10003;' : '&#9675;') + ' Instalado</span>' +
+          '<span style="font-size:10px;padding:3px 9px;border-radius:10px;border:1px solid var(--bd);background:var(--bg4);color:' + (rep.ck3 ? 'var(--gn)' : 'var(--tx3)') + '">' + (rep.ck3 ? '&#10003;' : '&#9675;') + ' Recibido/comparado/realizado</span>' +
         '</div>' +
         '<div style="font-size:9px;color:var(--tx3);margin-top:5px;font-style:italic">&#128274; Firma desde &#128230; REPUESTOS Y SUBCONTRATOS</div>'
       ) +
@@ -5591,7 +5591,7 @@ function openDrw(id) {
         if (ox.repuestos[ri2][ck]) { ox.repuestos[ri2][tsKeyD] = Date.now(); }
         else { delete ox.repuestos[ri2][tsKeyD]; }
         var who = ROLES[role] ? ROLES[role].label : role;
-        var ckLabel = ck === 'ck1' ? 'Mensajero' : ck === 'ck2' ? 'Partes' : 'Instalado';
+        var ckLabel = ck === 'ck1' ? 'Mensajero' : ck === 'ck2' ? 'Partes' : 'Recibido/comparado/realizado';
         ox.msgs = ox.msgs || [];
         ox.msgs.push({who:who, txt:'Repuesto "' + ox.repuestos[ri2].desc + '" — ' + ckLabel + ': ' + (ox.repuestos[ri2][ck] ? '&#10003;' : 'desmarcado'), ts:Date.now(), type:'system'});
         save(); toast('Actualizado'); openDrw(id);
@@ -9892,8 +9892,8 @@ function getAllRepRows(incluirCerradas) {
     for (var j = 0; j < reps.length; j++) {
       var rep = reps[j];
       var done = !!rep.ck3;
-      var paso = done ? 'Instalado'
-        : (!rep.ck1 ? 'Esperando Mensajero' : (!rep.ck2 ? 'Esperando confirmar Partes' : 'Listo — falta instalar'));
+      var paso = done ? 'Recibido/comparado/realizado'
+        : (!rep.ck1 ? 'Esperando Mensajero' : (!rep.ck2 ? 'Esperando confirmar Partes' : 'Listo — falta recibir/comparar/realizar'));
       var pasoColor = done ? 'var(--gn)'
         : (!rep.ck1 ? 'var(--or)' : (!rep.ck2 ? 'var(--ac)' : 'var(--gn)'));
       rows.push({o:o, rep:rep, paso:paso, pasoColor:pasoColor, origen: rep.origen || 'local', done: done, cerrada: o.phase === 'cer'});
@@ -11714,7 +11714,7 @@ function _buildFocusedResumenHtml(o, opts) {
       var rp = o.repuestos[ri];
       var isDone = !!rp.ck3;
       var origenLabel = (rp.origen === 'importacion') ? '&#9992; Importacion' : 'Local';
-      var estadoLabel = isDone ? '&#10003; Instalado' : (rp.ck2 ? 'Confirmado por Partes' : (rp.ck1 ? 'Confirmado por Mensajero' : 'Pendiente'));
+      var estadoLabel = isDone ? '&#10003; Recibido/comparado/realizado' : (rp.ck2 ? 'Confirmado por Partes' : (rp.ck1 ? 'Confirmado por Mensajero' : 'Pendiente'));
       var estadoColor = isDone ? 'var(--gn)' : 'var(--or)';
       var pedidoPorLabel = rp.by ? ('Pedido por ' + esc(rp.by)) : '';
       if (rp.addedByTec) { pedidoPorLabel += (rp.vobo ? ' &middot; con Vo.Bo. del Jefe' : ' &middot; pendiente Vo.Bo. del Jefe'); }
@@ -14252,7 +14252,10 @@ function _tecOrdenCuentaEnMes(o, tecName, yearTarget, monthTarget) {
   // Con "Ya facturada": lo movido de mes sale solo del tramo posterior al congelamiento (lo que se
   // trabajo/pago DESPUES), nunca de lo ya congelado en su mes (20 nov 2026, orden 5301).
   if (r.soloCongelado) return r;
-  var dR = r.deltaReal != null ? r.deltaReal : r.real, dF = r.deltaFlat != null ? r.deltaFlat : r.flat;
+  // 2 dic 2026 (orden 5519): si el congelamiento y el cierre son del MISMO mes, lo congelado tambien puede salir
+  // hacia otro mes cuando Byron lo marca con "Contar comision en <mes>" (antes solo salia lo posterior al congelamiento
+  // y la comision quedaba duplicada: en diciembre y en noviembre). Con congelamiento en otro mes (5301) sigue igual.
+  var dR = (r.deltaReal != null && !(r.frozenIgualCierre)) ? r.deltaReal : r.real, dF = (r.deltaFlat != null && !(r.frozenIgualCierre)) ? r.deltaFlat : r.flat;
   return {real: Math.max(0, r.real - Math.min(ca.reSale, dR)), flat: Math.max(0, r.flat - Math.min(ca.sale, dF)), abVeces: r.abVeces};
 }
 function _tecOrdenCuentaEnMesBase(o, tecName, yearTarget, monthTarget) {
@@ -14287,7 +14290,7 @@ function _tecOrdenCuentaEnMesBase(o, tecName, yearTarget, monthTarget) {
     abVeces: Math.max(0, (live.abVeces || 0) - (frozenHoras.abVeces || 0))
   };
   if (frozenEnMes && cierreEnMes) {
-    return {real: frozenHoras.real + delta.real, flat: frozenHoras.flat + delta.flat, abVeces: (frozenHoras.abVeces || 0) + delta.abVeces, deltaReal: delta.real, deltaFlat: delta.flat};
+    return {real: frozenHoras.real + delta.real, flat: frozenHoras.flat + delta.flat, abVeces: (frozenHoras.abVeces || 0) + delta.abVeces, deltaReal: delta.real, deltaFlat: delta.flat, frozenIgualCierre: true};
   }
   if (frozenEnMes) return {real: frozenHoras.real, flat: frozenHoras.flat, abVeces: frozenHoras.abVeces || 0, soloCongelado: true};
   return delta;
@@ -14596,7 +14599,7 @@ function buildRepsContent() {
             (rep.ck2 ? '&#10003;' : '&#9675;') + ' Partes</button>' +
           '<button class="btn-reps-ck" data-oid="' + o.id + '" data-ri="' + ri + '" data-ck="ck3"' +
             ' style="font-size:10px;padding:4px 10px;border-radius:10px;border:1px solid ' + (rep.ck3 ? 'var(--gnbd)' : (rep.ck2 ? 'var(--bd)' : 'var(--bd)')) + ';background:' + (rep.ck3 ? 'var(--gnbg)' : 'var(--bg4)') + ';color:' + (rep.ck3 ? 'var(--gn)' : (canCk3 ? 'var(--tx2)' : 'var(--tx3)')) + ';cursor:' + (canCk3 ? 'pointer' : 'not-allowed') + '">' +
-            (rep.ck3 ? '&#10003;' : '&#9675;') + ' Instalado</button>' +
+            (rep.ck3 ? '&#10003;' : '&#9675;') + ' Recibido/comparado/realizado</button>' +
         '</div>' +
         // Convertir a Despacho Bodega (8 oct 2026, pedido de Byron): solo
         // para los tipos de repuesto en REPUESTOS_CONVERTIBLES_A_BODEGA (hoy
@@ -15592,7 +15595,7 @@ function openHistDetail(o) {
       var rp7 = o.repuestos[ri7];
       var isDone7 = !!rp7.ck3;
       var origenLabel7 = (rp7.origen === 'importacion') ? '&#9992; Importacion' : 'Local';
-      var estadoLabel7 = isDone7 ? '&#10003; Instalado' : (rp7.ck2 ? 'Confirmado por Partes' : (rp7.ck1 ? 'Confirmado por Mensajero' : 'Pendiente'));
+      var estadoLabel7 = isDone7 ? '&#10003; Recibido/comparado/realizado' : (rp7.ck2 ? 'Confirmado por Partes' : (rp7.ck1 ? 'Confirmado por Mensajero' : 'Pendiente'));
       var estadoColor7 = isDone7 ? 'var(--gn)' : 'var(--or)';
       // Quien lo pidio — distingue un repuesto que grabo el Asesor/Jefe al
       // autorizar de uno que solicito el Tecnico (que ademas necesita, y
@@ -16613,7 +16616,18 @@ function _calcTecHorasCerradasEnMes(tecName, yearTarget, monthTarget) {
       }
     }
     var caM = _comisionAdelantada(o, tecName, yearTarget, monthTarget);
-    if (eventInMonth) { flatO = Math.max(0, flatO - caM.sale); realO = Math.max(0, realO - caM.reSale); }
+    if (eventInMonth) {
+      var saleResto = caM.sale, reSaleResto = caM.reSale;
+      var qF = Math.min(saleResto, Math.max(0, flatO)), qR = Math.min(reSaleResto, Math.max(0, realO));
+      flatO = Math.max(0, flatO - qF); realO = Math.max(0, realO - qR); saleResto -= qF; reSaleResto -= qR;
+      // 2 dic 2026 (orden 5519): congelamiento y cierre en este mismo mes -> lo movido con "Contar comision en <mes>"
+      // tambien sale de lo congelado (antes solo salia lo posterior al congelamiento y quedaba duplicado en dos meses).
+      // Si el congelamiento es de otro mes (5301) no se toca lo congelado.
+      var cierreAqui = o.phase === 'cer' && o.timestamps && o.timestamps.cer && (new Date(o.timestamps.cer).getFullYear() === yearTarget && new Date(o.timestamps.cer).getMonth() === monthTarget);
+      if (cierreAqui && (flatF > 0 || realF > 0)) {
+        flatF = Math.max(0, flatF - saleResto); realF = Math.max(0, realF - reSaleResto);
+      }
+    }
     else if (caM.entra > 0 || caM.reEntra > 0) { flatO = caM.entra; realO = caM.reEntra; eventInMonth = true; }
     flat += flatO + flatF; real += realO + realF;
     if (eventInMonth) count++;
