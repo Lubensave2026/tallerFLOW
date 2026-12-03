@@ -945,6 +945,10 @@ var _renderDebounce = null;
 // realmente tuvo exito (ver save()), asi que un save() normal despues de un
 // fallo no detectaria nada distinto que reenviar.
 var _pendingFailedUpdates = null;
+// Reintento seguro (3 dic 2026): por cada ruta pendiente, el valor que ESTE equipo creia que tenia el servidor antes de su cambio.
+// Al reintentar solo se envia si el servidor sigue igual (ver _retryPendingSave).
+var _pendingBases = {};
+var _reintentoEnCurso = false;
 
 function _scheduleRender() {
   if (_renderDebounce) clearTimeout(_renderDebounce);
@@ -1596,6 +1600,7 @@ function save() {
     try {
       var updates = {};
       var seen = {};
+      var prevJsonsMap = {};
       var changedCount = 0;
       // Solo escribir las ordenes que realmente cambiaron desde la ultima
       // sincronizacion — cada una en su propio path, para que dos personas
@@ -1623,6 +1628,7 @@ function save() {
         var json = JSON.stringify(o);
         var prevJson = _lastSyncedOrders[o.id];
         if (prevJson !== json) {
+          prevJsonsMap[o.id] = prevJson;
           if (!prevJson) {
             updates['taller/orders_by_id/' + o.id] = o;
           } else {
@@ -1638,6 +1644,7 @@ function save() {
       for (var key in _lastSyncedOrders) {
         if (!seen[key]) {
           updates['taller/orders_by_id/' + key] = null;
+          prevJsonsMap[key] = _lastSyncedOrders[key];
           delete _lastSyncedOrders[key];
           changedCount++;
         }
@@ -1659,6 +1666,7 @@ function save() {
       // Se escribe campo por campo (no el nodo entero) por la misma razon
       // que las ordenes — ver _diffInto.
       var metaJson = JSON.stringify({notifs:notifs});
+      var prevMetaJson = _lastSyncedMeta;
       if (metaJson !== _lastSyncedMeta) {
         updates['taller/meta/notifs'] = notifs;
         updates['taller/meta/_v'] = Date.now();
@@ -1666,6 +1674,20 @@ function save() {
         changedCount++;
       }
       if (changedCount === 0) return; // nada cambio realmente, no gastar escritura
+      // Valor que este equipo creia que tenia el servidor en cada ruta (para el reintento seguro, ver _retryPendingSave).
+      var basesNow = {};
+      for (var upk in updates) {
+        var mmo = /^taller\/orders_by_id\/([^\/]+)(?:\/(.*))?$/.exec(upk);
+        if (mmo) {
+          var pjs = prevJsonsMap[mmo[1]], pvo = null;
+          if (pjs) { try { pvo = JSON.parse(pjs); } catch(e) { pvo = null; } }
+          basesNow[upk] = mmo[2] ? _valorEnRuta(pvo, mmo[2]) : pvo;
+        } else if (upk === 'taller/meta/notifs') {
+          var pmn = null;
+          try { pmn = JSON.parse(prevMetaJson).notifs; } catch(e) { pmn = null; }
+          basesNow[upk] = (pmn === undefined) ? null : pmn;
+        }
+      }
       db.ref().update(updates).then(function() {
         // Si habia un aviso de guardado fallido pendiente de una vuelta
         // anterior, este guardado exitoso no lo resuelve por si solo (ese
@@ -1680,7 +1702,11 @@ function save() {
         // Se combina con cualquier guardado fallido previo que siga
         // pendiente, para no perder cambios de intentos anteriores.
         _pendingFailedUpdates = _pendingFailedUpdates || {};
-        for (var ku in updates) { _pendingFailedUpdates[ku] = updates[ku]; }
+        for (var ku in updates) {
+          _pendingFailedUpdates[ku] = updates[ku];
+          // Si la ruta ya estaba pendiente de un intento anterior, se conserva su base MAS VIEJA (la que de verdad vio el servidor).
+          if ((ku in basesNow) && !(ku in _pendingBases)) _pendingBases[ku] = basesNow[ku];
+        }
         _showSaveFailBanner();
       });
     } catch(e) {
@@ -1697,22 +1723,98 @@ function _hideSaveFailBanner() {
   var b = document.getElementById('save-fail-banner');
   if (b) b.style.display = 'none';
 }
-// Reintenta EXACTAMENTE lo que fallo (_pendingFailedUpdates), sin pasar por
-// save() de nuevo — save() compara contra _lastSyncedOrders, que ya se
-// actualizo de forma optimista cuando se armo el guardado original (antes
-// de saber si iba a tener exito), asi que no detectaria nada pendiente.
-// Se llama tanto desde el boton "Reintentar" del aviso como automaticamente
-// en cuanto Firebase confirma que la conexion volvio (ver initFirebase).
+// Reintento SEGURO de lo que fallo (_pendingFailedUpdates), sin pasar por save() de nuevo — save() compara contra _lastSyncedOrders, que ya se
+// actualizo de forma optimista cuando se armo el guardado original (antes de saber si iba a tener exito), asi que no detectaria nada pendiente.
+// Se llama tanto desde el boton "Reintentar" del aviso como automaticamente en cuanto Firebase confirma que la conexion volvio (ver initFirebase).
+// 3 dic 2026: ANTES reenviaba los valores viejos tal cual, sin mirar el servidor: si mientras tanto otra persona cambio esa orden (o la borro), el
+// reintento la pisaba con la version vieja, y un borrado pendiente la volvia a borrar. AHORA, por cada ruta, lee el valor actual del servidor:
+//   - igual a lo que este equipo queria escribir: ya esta hecho, no se manda;
+//   - igual a lo que este equipo creia que habia (la base): nadie lo toco, se manda;
+//   - distinto de ambos: alguien mas lo cambio, NO se manda (tampoco los borrados), se refresca esa orden desde el servidor y se avisa.
+// Rutas sin base conocida (ej. taller/meta/_v) se mandan como siempre.
+function _valorEnRuta(obj, ruta) {
+  var partes = String(ruta).split('/'), cur = obj;
+  for (var i = 0; i < partes.length; i++) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return null;
+    cur = cur[partes[i]];
+  }
+  return cur === undefined ? null : cur;
+}
+// Forma comparable de un valor: claves ordenadas, sin null/undefined ni contenedores vacios (Firebase no guarda esos), arreglos como objetos de indices.
+function _canonVal(v) {
+  var f = function(x) {
+    if (x === undefined || x === null) return undefined;
+    if (typeof x !== 'object') return x;
+    var out = {}, n = 0;
+    Object.keys(x).sort().forEach(function(k) { var y = f(x[k]); if (y !== undefined) { out[k] = y; n++; } });
+    return n ? out : undefined;
+  };
+  var r = f(v);
+  return r === undefined ? 'null' : JSON.stringify(r);
+}
 function _retryPendingSave() {
-  if (!_pendingFailedUpdates || !fbReady || !db) return;
-  var toRetry = _pendingFailedUpdates;
-  db.ref().update(toRetry).then(function() {
-    _pendingFailedUpdates = null;
-    _hideSaveFailBanner();
-    try { toast('Cambios guardados'); } catch(e) {}
-  }).catch(function(e) {
-    console.log('Reintento de guardado fallo:', e);
+  if (!_pendingFailedUpdates || !fbReady || !db || _reintentoEnCurso) return;
+  _reintentoEnCurso = true;
+  var toRetry = _pendingFailedUpdates, bases = _pendingBases;
+  _pendingFailedUpdates = null; _pendingBases = {};
+  var devolver = function() {
+    // Se vuelve a dejar pendiente (sin pisar lo que haya fallado mientras tanto).
+    _pendingFailedUpdates = _pendingFailedUpdates || {};
+    for (var k in toRetry) {
+      if (!(k in _pendingFailedUpdates)) _pendingFailedUpdates[k] = toRetry[k];
+      if ((k in bases) && !(k in _pendingBases)) _pendingBases[k] = bases[k];
+    }
+    _reintentoEnCurso = false;
     _showSaveFailBanner();
+  };
+  var tareas = Object.keys(toRetry).map(function(p) {
+    if (!(p in bases)) return Promise.resolve({p: p, accion: 'enviar'});
+    return db.ref(p).once('value').then(function(snap) {
+      var srv = _canonVal(snap.val());
+      if (srv === _canonVal(toRetry[p])) return {p: p, accion: 'ya'};
+      if (srv === _canonVal(bases[p])) return {p: p, accion: 'enviar'};
+      return {p: p, accion: 'conflicto'};
+    });
+  });
+  Promise.all(tareas).then(function(res) {
+    var envio = {}, nEnvio = 0, nConf = 0, ids = {};
+    res.forEach(function(r) {
+      if (r.accion === 'enviar') { envio[r.p] = toRetry[r.p]; nEnvio++; }
+      else if (r.accion === 'conflicto') {
+        nConf++;
+        console.log('Reintento seguro: se descarta ' + r.p + ' (otra persona ya cambio esa informacion en el servidor).');
+        var m = /^taller\/orders_by_id\/([^\/]+)/.exec(r.p);
+        if (m) ids[m[1]] = true;
+      }
+    });
+    var terminar = function() {
+      _reintentoEnCurso = false;
+      if (!_pendingFailedUpdates || Object.keys(_pendingFailedUpdates).length === 0) { _pendingFailedUpdates = null; _hideSaveFailBanner(); }
+      try {
+        toast(nConf
+          ? ('Se descartaron ' + nConf + ' cambio(s) de un guardado que no habia salido, porque otra persona ya habia cambiado esa informacion. Revisa la orden.')
+          : 'Cambios guardados');
+      } catch(e) {}
+      // La copia local de esas ordenes sigue con el valor descartado: se vuelve a leer del servidor.
+      Object.keys(ids).forEach(function(id) {
+        db.ref('taller/orders_by_id/' + id).once('value').then(function(s) {
+          var v = s.val();
+          if (v) _upsertLocalOrder(v); else _removeLocalOrder(id);
+          _scheduleRender();
+        }).catch(function() {});
+      });
+    };
+    if (!nEnvio) { terminar(); return; }
+    db.ref().update(envio).then(terminar).catch(function(e) {
+      console.log('Reintento de guardado fallo:', e);
+      var _tr = {}, _bs = {};
+      for (var k in envio) { _tr[k] = envio[k]; if (k in bases) _bs[k] = bases[k]; }
+      toRetry = _tr; bases = _bs;
+      devolver();
+    });
+  }).catch(function(e) {
+    console.log('Reintento de guardado fallo al leer el servidor:', e);
+    devolver();
   });
 }
 function seed() {
