@@ -903,7 +903,7 @@ function maybeDailyBackup(currentData) {
         nxtId:    currentData.nxtId    || 0,
         archived: archivadas,
         _backupTs: Date.now()
-      }).then(function() { _podarRespaldosViejos(); _podarAuditoriaVieja(); }).catch(function(e){ console.log('Backup diario error:', e); });
+      }).then(function() { _podarRespaldosViejos(); }).catch(function(e){ console.log('Backup diario error:', e); });
     };
     if (!diaUno) { escribir([]); return; }
     db.ref('taller/historial').once('value').then(function(histSnap) {
@@ -1097,6 +1097,7 @@ function initFirebase() {
         _lastSyncedMeta = JSON.stringify({notifs:notifs});
         _guardarCopiaLocal();
         maybeDailyBackup({orders:orders, notifs:notifs, nxtId:nxtId});
+        _podarAuditoriaSiToca();
         _scheduleRender();
       });
 
@@ -1773,16 +1774,27 @@ function _auditarDescarte(n, ids) {
     db.ref('taller/auditoria/' + _todayKey() + '/' + k).set({ts: Date.now(), rol: (typeof role !== 'undefined' && role) ? role : 'sin-rol', dev: _devId(), tipo: 'reintento-descartado', n: n, ids: (ids || []).join(',')}).catch(function() {});
   } catch(e) {}
 }
-// Borra la auditoria de hace 91 a 97 dias, por clave calculada (sin leer nada); se llama junto con la poda de respaldos.
+// Borra la auditoria de hace 91 a 104 dias, por clave calculada (sin leer nada). Solo la corre el JEFE, una vez al dia, cuando ya llegaron datos de Firebase
+// (ver _podarAuditoriaSiToca): las reglas por rol de la Etapa 4 dejan borrar la auditoria solo al Jefe, y ya NO cuelga del respaldo diario porque ese
+// lo crea el primer equipo del dia, de cualquier rol. La ventana es de 14 dias por si el Jefe falta algunos dias.
 function _podarAuditoriaVieja() {
   if (!fbReady || !db) return;
-  for (var atras = 91; atras <= 97; atras++) {
+  for (var atras = 91; atras <= 104; atras++) {
     var d = new Date(); d.setDate(d.getDate() - atras);
     var clave = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     db.ref('taller/auditoria/' + clave).remove().catch(function() {});
   }
 }
 
+function _podarAuditoriaSiToca() {
+  if (role !== 'jefe' || !fbReady || !db || !_hasReceivedFirebaseData) return;
+  var hoy = _todayKey();
+  try {
+    if (localStorage.getItem('taller_poda_aud') === hoy) return;
+    localStorage.setItem('taller_poda_aud', hoy);
+  } catch(e) {}
+  _podarAuditoriaVieja();
+}
 function _showSaveFailBanner() {
   var b = document.getElementById('save-fail-banner');
   if (b) b.style.display = 'flex';
@@ -1971,6 +1983,7 @@ function checkPin() {
 
 function doLogin(rk) {
   role = rk;
+  _podarAuditoriaSiToca();
   // Remember session
   try { localStorage.setItem('taller_session', rk); } catch(e) {}
   var r = ROLES[rk];
