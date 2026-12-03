@@ -903,7 +903,7 @@ function maybeDailyBackup(currentData) {
         nxtId:    currentData.nxtId    || 0,
         archived: archivadas,
         _backupTs: Date.now()
-      }).then(function() { _podarRespaldosViejos(); }).catch(function(e){ console.log('Backup diario error:', e); });
+      }).then(function() { _podarRespaldosViejos(); _podarAuditoriaVieja(); }).catch(function(e){ console.log('Backup diario error:', e); });
     };
     if (!diaUno) { escribir([]); return; }
     db.ref('taller/historial').once('value').then(function(histSnap) {
@@ -1674,6 +1674,9 @@ function save() {
         changedCount++;
       }
       if (changedCount === 0) return; // nada cambio realmente, no gastar escritura
+      // Auditoria (3 dic 2026): quien, desde que equipo y cuando cambio la fase de una orden, la creo o la saco de la lista (borrada/archivada).
+      var audEntradas = _entradasAuditoria(prevJsonsMap, orders, seen);
+      for (var auk in audEntradas) updates[auk] = audEntradas[auk];
       // Valor que este equipo creia que tenia el servidor en cada ruta (para el reintento seguro, ver _retryPendingSave).
       var basesNow = {};
       for (var upk in updates) {
@@ -1712,6 +1715,71 @@ function save() {
     } catch(e) {
       console.log("Firebase save error:", e);
     }
+  }
+}
+
+// AUDITORIA de cambios de fase y de ordenes que salen de la lista (3 dic 2026, tras el incidente de ordenes que "retrocedian" sin saber de donde
+// venia). Cada cambio de fase, orden nueva (incluye restauradas de respaldo), orden borrada u orden archivada deja una linea corta en
+// taller/auditoria/AAAA-MM-DD/{id}: ts, rol, equipo, id interno, OT, tipo, fase anterior y nueva. Se arma dentro de save() (un solo punto por el que
+// pasan TODOS los cambios) y viaja en el mismo update atomico que el cambio. Solo se escribe, nunca se lee en el uso diario (no suma descargas);
+// se consulta a mano en la consola de Firebase. Se podan por clave los de mas de 90 dias (ver _podarAuditoriaVieja).
+var _devIdCache = null;
+function _devId() {
+  if (!_devIdCache) {
+    var azar = 'd' + Math.random().toString(36).slice(2, 8);
+    try {
+      var d = localStorage.getItem('taller_dev');
+      if (!d) { d = azar; localStorage.setItem('taller_dev', d); }
+      _devIdCache = d;
+    } catch(e) { _devIdCache = azar + '*'; }
+  }
+  var tipo = 'pc';
+  try { if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) tipo = 'movil'; } catch(e) {}
+  return _devIdCache + '/' + tipo;
+}
+function _entradasAuditoria(prevJsonsMap, ordersNow, seen) {
+  var out = {};
+  if (!fbReady || !db) return out;
+  var dia = _todayKey(), ts = Date.now(), rol = (typeof role !== 'undefined' && role) ? role : 'sin-rol', dev = _devId();
+  var base = 'taller/auditoria/' + dia + '/';
+  var nuevaEntrada = function(e) {
+    var k = db.ref('taller/auditoria').push().key;
+    e.ts = ts; e.rol = rol; e.dev = dev;
+    out[base + k] = e;
+  };
+  for (var i = 0; i < ordersNow.length; i++) {
+    var o = ordersNow[i];
+    if (!o || o.id < 300 || !(o.id in prevJsonsMap)) continue;
+    var prev = prevJsonsMap[o.id];
+    if (!prev) { nuevaEntrada({tipo: 'nueva', id: o.id, ot: String(o.ot || ''), a: o.phase || ''}); continue; }
+    var pp = null;
+    try { pp = JSON.parse(prev); } catch(e) { pp = null; }
+    if (pp && pp.phase !== o.phase) nuevaEntrada({tipo: 'fase', id: o.id, ot: String(o.ot || ''), de: pp.phase || '', a: o.phase || ''});
+  }
+  var arch = (typeof archived !== 'undefined' && archived) ? archived : [];
+  for (var key in prevJsonsMap) {
+    if (seen[key]) continue;
+    var pv = null;
+    try { pv = prevJsonsMap[key] ? JSON.parse(prevJsonsMap[key]) : null; } catch(e) { pv = null; }
+    var fueArchivada = arch.some(function(x) { return x && String(x.id) === String(key); });
+    nuevaEntrada({tipo: fueArchivada ? 'archivada' : 'borrada', id: parseInt(key, 10) || key, ot: String((pv && pv.ot) || ''), de: (pv && pv.phase) || ''});
+  }
+  return out;
+}
+function _auditarDescarte(n, ids) {
+  if (!fbReady || !db) return;
+  try {
+    var k = db.ref('taller/auditoria').push().key;
+    db.ref('taller/auditoria/' + _todayKey() + '/' + k).set({ts: Date.now(), rol: (typeof role !== 'undefined' && role) ? role : 'sin-rol', dev: _devId(), tipo: 'reintento-descartado', n: n, ids: (ids || []).join(',')}).catch(function() {});
+  } catch(e) {}
+}
+// Borra la auditoria de hace 91 a 97 dias, por clave calculada (sin leer nada); se llama junto con la poda de respaldos.
+function _podarAuditoriaVieja() {
+  if (!fbReady || !db) return;
+  for (var atras = 91; atras <= 97; atras++) {
+    var d = new Date(); d.setDate(d.getDate() - atras);
+    var clave = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    db.ref('taller/auditoria/' + clave).remove().catch(function() {});
   }
 }
 
@@ -1789,6 +1857,7 @@ function _retryPendingSave() {
     });
     var terminar = function() {
       _reintentoEnCurso = false;
+      if (nConf) _auditarDescarte(nConf, Object.keys(ids));
       if (!_pendingFailedUpdates || Object.keys(_pendingFailedUpdates).length === 0) { _pendingFailedUpdates = null; _hideSaveFailBanner(); }
       try {
         toast(nConf
