@@ -961,13 +961,13 @@ function _upsertLocalOrder(o) {
   for (var i = 0; i < orders.length; i++) { if (orders[i].id === o.id) { idx = i; break; } }
   if (idx >= 0) orders[idx] = o; else orders.push(o);
   _lastSyncedOrders[o.id] = JSON.stringify(o);
-  try { localStorage.setItem(SK, JSON.stringify({orders:orders,notifs:notifs,nxtId:nxtId,archived:archived})); } catch(e) {}
+  _guardarCopiaLocal();
 }
 function _removeLocalOrder(idKey) {
   var idNum = parseInt(idKey);
   orders = orders.filter(function(o){ return o.id !== idNum; });
   delete _lastSyncedOrders[idKey];
-  try { localStorage.setItem(SK, JSON.stringify({orders:orders,notifs:notifs,nxtId:nxtId,archived:archived})); } catch(e) {}
+  _guardarCopiaLocal();
 }
 
 // Cuando otro dispositivo archiva una orden cerrada (Archivar ahora), esta orden sale de 'orders' por el listener
@@ -1091,7 +1091,7 @@ function initFirebase() {
         if (data.notifs   !== undefined) notifs   = data.notifs   || [];
         if (data.nxtId    !== undefined) { nxtId = data.nxtId; _syncHwmFromServer(nxtId); }
         _lastSyncedMeta = JSON.stringify({notifs:notifs});
-        try { localStorage.setItem(SK, JSON.stringify({orders:orders,notifs:notifs,nxtId:nxtId,archived:archived})); } catch(e) {}
+        _guardarCopiaLocal();
         maybeDailyBackup({orders:orders, notifs:notifs, nxtId:nxtId});
         _scheduleRender();
       });
@@ -1185,7 +1185,7 @@ function initFirebase() {
         orders = orders.filter(function(o) { return serverIds[o.id]; });
         if (orders.length !== beforeCount) {
           console.log('Reconciliacion inicial: se quitaron ' + (beforeCount - orders.length) + ' orden(es) local(es) obsoleta(s) que ya no existen en el servidor.');
-          try { localStorage.setItem(SK, JSON.stringify({orders:orders,notifs:notifs,nxtId:nxtId,archived:archived})); } catch(e) {}
+          _guardarCopiaLocal();
         }
         // Solo AHORA _lastSyncedOrders refleja de verdad el estado del
         // servidor para cada orden — recien aqui es seguro dejar que save()
@@ -1444,6 +1444,25 @@ var archived = [];
 var pinTarget = null, pinBuf = '', pinFail = 0, pinLocked = false;
 
 /* STORAGE */
+// Copia local de respaldo (3 dic 2026). ANTES guardaba tambien `archived` (todo el historial, ~4,5 MB y creciendo): en una PC se paso del limite
+// de ~5 MB del navegador, el guardado fallo en silencio, la app leyo una copia vieja al abrir y Firebase tampoco pudo guardar su propio marcador
+// de conexion (QuotaExceededError): la PC se quedo sin conectarse y mostraba ordenes atrasadas. Ahora la copia lleva solo ordenes activas, avisos y
+// contador; el historial se lee de Firebase cuando se necesita (refreshArchived). Si aun asi se llena, se borra la copia vieja (para no leerla
+// atrasada al abrir) y se avisa UNA vez en pantalla.
+var _avisoMemoriaLlena = false;
+function _guardarCopiaLocal() {
+  try {
+    localStorage.setItem(SK, JSON.stringify({orders:orders,notifs:notifs,nxtId:nxtId}));
+    return true;
+  } catch(e) {
+    try { localStorage.removeItem(SK); } catch(e2) {}
+    if (!_avisoMemoriaLlena) {
+      _avisoMemoriaLlena = true;
+      try { toast("⚠️ La memoria del navegador esta llena: borra los datos del sitio (Ctrl+Shift+Supr) y recarga, o esta PC puede quedar desactualizada."); } catch(e3) {}
+    }
+    return false;
+  }
+}
 function load() {
   try {
     var d = JSON.parse(localStorage.getItem(SK) || 'null');
@@ -1538,7 +1557,7 @@ function _asegurarLidsBodega(o) {
 function save() {
   for (var li = 0; li < orders.length; li++) _asegurarLidsBodega(orders[li]);
   // Always save locally as backup
-  try { localStorage.setItem(SK, JSON.stringify({orders:orders,notifs:notifs,nxtId:nxtId,archived:archived})); } catch(e) {}
+  _guardarCopiaLocal();
   // Save to Firebase if connected
   if (fbReady && db) {
     // Seguro adicional: no escribir nada a Firebase hasta haber recibido al
@@ -1710,7 +1729,7 @@ function seed() {
   // local para cuando un dispositivo no tiene nada en localStorage todavia.
   // Guardarlos automaticamente fue lo que causo que aparecieran ordenes
   // falsas (Mario Lopez, Ana Garcia, etc.) en la base de datos compartida.
-  try { localStorage.setItem(SK, JSON.stringify({orders:orders,notifs:notifs,nxtId:nxtId,archived:archived})); } catch(e) {}
+  _guardarCopiaLocal();
 }
 
 /* SCREENS */
