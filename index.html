@@ -14153,8 +14153,9 @@ function _comisionMesDifiere(tw) {
 // curso; ahora tambien sale cuando la fecha de pago cae en un mes distinto al del cierre de la orden. Es solo
 // agregar el boton: lo que ya salia sigue saliendo y la logica de conteo por mes no cambia.
 function _comisionDifiereDelCierre(tw, o) {
-  if (!tw || !tw.pagadoTs || !o || o.phase !== 'cer' || !o.timestamps || !o.timestamps.cer) return false;
-  var d = new Date(tw.pagadoTs), c = new Date(o.timestamps.cer);
+  var refTs = (o && o.phase === 'cer' && o.timestamps && o.timestamps.cer) ? o.timestamps.cer : (o && o.horasFacturadoSnapshot && o.horasFacturadoSnapshot.ts) || 0; // 2 dic 2026 (orden 5497): orden abierta pero con 'Ya facturada' congelada en otro mes
+  if (!tw || !tw.pagadoTs || !refTs) return false;
+  var d = new Date(tw.pagadoTs), c = new Date(refTs);
   return !(d.getFullYear() === c.getFullYear() && d.getMonth() === c.getMonth());
 }
 // {entra: horas de comision de este tecnico con comisionTs EN ese mes, sale: las que tienen comisionTs en OTRO mes}
@@ -14277,10 +14278,20 @@ function _tecOrdenCuentaEnMes(o, tecName, yearTarget, monthTarget) {
   var r = _tecOrdenCuentaEnMesBase(o, tecName, yearTarget, monthTarget);
   var ca = _comisionAdelantada(o, tecName, yearTarget, monthTarget);
   if (r === null) return (ca.entra > 0 || ca.reEntra > 0) ? {real: ca.reEntra, flat: ca.entra, abVeces: 0} : null;
+  // 2 dic 2026 (orden 5497): mes de cierre posterior al congelamiento; lo congelado que se marco para ESTE mes entra ademas del tramo nuevo
+  if (r.soloDelta && (ca.entra > r.flat || ca.reEntra > r.real)) r = {real: Math.max(r.real, ca.reEntra), flat: Math.max(r.flat, ca.entra), abVeces: r.abVeces, soloDelta: true};
   if (ca.sale <= 0 && ca.reSale <= 0) return r;
   // Con "Ya facturada": lo movido de mes sale solo del tramo posterior al congelamiento (lo que se
   // trabajo/pago DESPUES), nunca de lo ya congelado en su mes (20 nov 2026, orden 5301).
-  if (r.soloCongelado) return r;
+  if (r.soloCongelado) {
+    // 2 dic 2026 (orden 5497): lo congelado SI puede salir hacia un mes posterior, pero solo la parte que de verdad estaba
+    // dentro de lo congelado (lo agregado despues del congelamiento no sale: caso 5301 intacto).
+    var lvS = calcTecHoras(o, tecName), fzS = o.horasFacturadoSnapshot.porTecnico[tecName];
+    var dFs = Math.max(0, lvS.flat - fzS.flat), dRs = Math.max(0, lvS.real - fzS.real);
+    var movF = Math.max(0, ca.sale - dFs), movR = Math.max(0, ca.reSale - dRs);
+    if (movF < 0.005) movF = 0; if (movR < 0.05) movR = 0; // redondeo de minutos en las horas reales
+    return {real: Math.max(0, r.real - movR), flat: Math.max(0, r.flat - movF), abVeces: r.abVeces, soloCongelado: true};
+  }
   // 2 dic 2026 (orden 5519): si el congelamiento y el cierre son del MISMO mes, lo congelado tambien puede salir
   // hacia otro mes cuando Byron lo marca con "Contar comision en <mes>" (antes solo salia lo posterior al congelamiento
   // y la comision quedaba duplicada: en diciembre y en noviembre). Con congelamiento en otro mes (5301) sigue igual.
@@ -14322,6 +14333,7 @@ function _tecOrdenCuentaEnMesBase(o, tecName, yearTarget, monthTarget) {
     return {real: frozenHoras.real + delta.real, flat: frozenHoras.flat + delta.flat, abVeces: (frozenHoras.abVeces || 0) + delta.abVeces, deltaReal: delta.real, deltaFlat: delta.flat, frozenIgualCierre: true};
   }
   if (frozenEnMes) return {real: frozenHoras.real, flat: frozenHoras.flat, abVeces: frozenHoras.abVeces || 0, soloCongelado: true};
+  delta.soloDelta = true;
   return delta;
 }
 
