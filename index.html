@@ -48,6 +48,19 @@ button{cursor:pointer}
 .sc{display:none;min-height:100vh;flex-direction:column}
 #ap.on{height:100vh;overflow:hidden}
 .sc.on{display:flex}
+/* TABLERO DE PANTALLA (rol lector, solo lectura) */
+#tv{height:100vh;overflow:hidden;background:#111}
+#tv-hdr{display:flex;align-items:center;gap:16px;padding:10px 18px;background:#1b1b1b;color:#fff;flex-shrink:0}
+#tv-hdr .tv-t{font-size:22px;font-weight:800;letter-spacing:.5px}
+#tv-hdr .tv-r{margin-left:auto;font-size:20px;font-weight:700;font-family:var(--mo)}
+#tv-board{flex:1;min-height:0}
+.tv-card{background:#fff;color:#231F1A;border-radius:8px;padding:8px 10px;margin:6px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.tv-card .tv-pl{font-size:20px;font-weight:800}
+.tv-card .tv-sub{font-size:13px;color:#444}
+.tv-card .tv-tm{font-size:13px;font-weight:700;margin-top:3px}
+.tv-card.tv-alerta .tv-tm{color:#C62828}
+#tv-salir{position:fixed;right:6px;bottom:4px;opacity:.15;font-size:11px;background:#333;color:#fff;border:none;border-radius:6px;padding:3px 8px}
+#tv-salir:hover{opacity:.9}
 
 /* LOGIN */
 #lg{align-items:center;justify-content:center;padding:1.5rem;overflow-y:auto}
@@ -514,7 +527,7 @@ button{cursor:pointer}
       <button class="lg-btn" onclick="goPin('jefe')"><span class="ico">👨‍💼</span>Byron<span class="sub">Jefe taller</span></button>
       <button class="lg-btn" onclick="goPin('asesor')"><span class="ico">🗣️</span>Ricardo<span class="sub">Asesor serv.</span></button>
       <button class="lg-btn" onclick="goPin('partes')"><span class="ico">📦</span>Mario<span class="sub">Asesor partes</span></button>
-      <button class="lg-btn" onclick="goPin('lavador')"><span class="ico">💧</span>Wilmer<span class="sub">Lavador</span></button>
+      <button class="lg-btn" onclick="goPin('lavador')"><span class="ico">💧</span>Wilmer<span class="sub">Samayoa (Lavador)</span></button>
       <button class="lg-btn" onclick="goPin('mensajero')"><span class="ico">🛵</span>William<span class="sub">Mensajero</span></button>
     </div>
   </div>
@@ -522,11 +535,11 @@ button{cursor:pointer}
     <div class="lg-sec-t">Tecnicos</div>
     <div class="lg-grid">
       <button class="lg-btn" onclick="goPin('tec_gerson')"><span class="ico">🔩</span>Gerson<span class="sub">Rodas</span></button>
-      <button class="lg-btn" onclick="goPin('tec_dany')"><span class="ico">🔩</span>TECNICO<span class="sub">6</span></button>
+      <button class="lg-btn" onclick="goPin('tec_dany')"><span class="ico">🔩</span>William<span class="sub">Navarro</span></button>
       <button class="lg-btn" onclick="goPin('tec_henry')"><span class="ico">🔩</span>Henry<span class="sub">Barillas</span></button>
       <button class="lg-btn" onclick="goPin('tec_gabriel')"><span class="ico">🔩</span>Gabriel<span class="sub">Rodas</span></button>
       <button class="lg-btn" onclick="goPin('tec_pablo')"><span class="ico">🔩</span>Pablo<span class="sub">Jolon</span></button>
-      <button class="lg-btn" onclick="goPin('tec_luisc')"><span class="ico">🔩</span>Wilmer<span class="sub">Mecanica</span></button>
+      <button class="lg-btn" onclick="goPin('tec_luisc')"><span class="ico">🔩</span>Wilmer<span class="sub">Samayoa (Mecanica)</span></button>
     </div>
   </div>
   <div style="font-size:11px;color:var(--tx3);text-align:center;max-width:320px">Cada colaborador ingresa con su PIN personal</div>
@@ -555,6 +568,13 @@ button{cursor:pointer}
   </div>
   <button class="pn-enter" onclick="checkPin()">ENTRAR &#8594;</button>
   <div class="pn-err" id="p-err"></div>
+</div>
+
+<!-- TABLERO DE PANTALLA (rol lector): solo ve, no puede cambiar nada -->
+<div id="tv" class="sc">
+  <div id="tv-hdr"><span class="tv-t">&#128250; Taller &mdash; Flujo de Ordenes</span><span id="tv-cnt"></span><span class="tv-r" id="tv-hora"></span></div>
+  <div class="board" id="tv-board"></div>
+  <button id="tv-salir" onclick="salirTablero()">Salir</button>
 </div>
 
 <!-- APP -->
@@ -880,6 +900,7 @@ function _podarRespaldosViejos() {
   }
 }
 function maybeDailyBackup(currentData) {
+  if (_SOLO_LECTURA) return;
   if (_backupCheckedToday || !fbReady || !db) return;
   _backupCheckedToday = true;
   var key = _todayKey();
@@ -959,6 +980,7 @@ function _scheduleRender() {
 }
 
 function _upsertLocalOrder(o) {
+  _normNombresOrden(o);
   if (!o.sigs) o.sigs = {};
   if (!o.msgs) o.msgs = [];
   var idx = -1;
@@ -990,6 +1012,7 @@ function _refrescarArchivadasTrasQuitar() {
 // a la nueva (taller/orders_by_id/{id}). Protegida con transaction para que,
 // aunque varios dispositivos carguen a la vez, solo uno ejecute la migracion.
 function _migrateIfNeeded(cb) {
+  if (_SOLO_LECTURA) { cb(); return; }
   db.ref('taller/migration_v2_done').transaction(function(cur) {
     if (cur) return; // ya migrado (o alguien mas ya esta migrando) — abortar
     return true;
@@ -1023,6 +1046,7 @@ function _migrateIfNeeded(cb) {
 // alguien abre el Historial, no en cada cambio de meta. Protegida con
 // transaction igual que _migrateIfNeeded, para que corra una sola vez.
 function _migrateHistorialIfNeeded(cb) {
+  if (_SOLO_LECTURA) { cb(); return; }
   db.ref('taller/migration_v3_done').transaction(function(cur) {
     if (cur) return; // ya migrado (o alguien mas ya esta migrando) — abortar
     return true;
@@ -1076,8 +1100,7 @@ function initFirebase() {
     db = firebase.database();
 
     // Esperar confirmacion de auth ANTES de leer/escribir datos
-    firebase.auth().onAuthStateChanged(function(user) {
-      if (!user) return;
+    var _iniciarSyncFirebase = function(user) {
       if (fbReady) return; // evitar doble inicializacion
       console.log("Firebase auth OK uid:", user.uid);
       fbReady = true;
@@ -1120,6 +1143,7 @@ function initFirebase() {
       // anterior queda como historial, no estorba.
       db.ref('taller/asistencia').on('value', function(snap) {
         asistencia = snap.val() || {};
+        Object.keys(asistencia).forEach(function(d) { _renombrarLlaves(asistencia[d]); });
         _scheduleRender();
       });
 
@@ -1127,7 +1151,7 @@ function initFirebase() {
       // — a diferencia de asistencia, NO es por fecha: es un interruptor que
       // se queda puesto hasta que alguien lo apague a mano.
       db.ref('taller/tecInhabilitados').on('value', function(snap) {
-        tecInhabilitados = snap.val() || {};
+        tecInhabilitados = _renombrarLlaves(snap.val() || {});
         _scheduleRender();
       });
 
@@ -1204,10 +1228,29 @@ function initFirebase() {
       });
     }); // fin _migrateHistorialIfNeeded
     }); // fin _migrateIfNeeded
-    }); // fin onAuthStateChanged
+    }; // fin _iniciarSyncFirebase
+
+    firebase.auth().onAuthStateChanged(function(user) {
+      if (!user) return;
+      if (!AUTH_REAL) { _iniciarSyncFirebase(user); return; }
+      // Modo usuarios reales: un usuario anonimo viejo (de la version con PIN)
+      // no sirve; se descarta. Solo se arranca la sincronizacion cuando el
+      // rol del usuario real queda verificado en roles/{uid}.
+      if (user.isAnonymous) { try { firebase.auth().signOut(); } catch(e) {} return; }
+      if (fbReady || _rolEnVerificacion) return;
+      _rolEnVerificacion = true;
+      _verificarRolReal(user, function(rk) {
+        _rolEnVerificacion = false;
+        if (!rk) { _errorLoginReal('Tu usuario no tiene un rol asignado. Avisa al Jefe.'); return; }
+        if (pinTarget && pinTarget !== rk) { _errorLoginReal('Esa cuenta no corresponde a este perfil.'); return; }
+        if (rk === 'lector') _SOLO_LECTURA = true; // ANTES de arrancar la sincronizacion (migraciones/respaldo)
+        _iniciarSyncFirebase(user);
+        doLogin(rk);
+      });
+    });
 
     // Disparar login anonimo — onAuthStateChanged se activa al confirmar
-    firebase.auth().signInAnonymously().catch(function(e){
+    if (!AUTH_REAL) firebase.auth().signInAnonymously().catch(function(e){
       console.log("Firebase auth error:", e);
     });
 
@@ -1215,6 +1258,40 @@ function initFirebase() {
     console.log("Firebase error:", e);
     fbReady = false;
   }
+}
+
+// ---- ETAPA 4: usuarios reales (Firebase Authentication) ----
+// AUTH_REAL=false: todo funciona exactamente como siempre (PIN en el navegador
+// + sesion anonima). AUTH_REAL=true: cada perfil entra con correo interno +
+// contrasena de Firebase y el rol se lee de roles/{uid} (lo asigna el Jefe a
+// mano en la consola). NO encender hasta tener los usuarios y roles creados.
+var AUTH_REAL = false;
+var AUTH_DOMINIO = 'lns.taller';
+var _rolEnVerificacion = false;
+var _SOLO_LECTURA = false; // true cuando entra el rol lector: la app no escribe NADA en la base
+function _emailDeRol(rk) { return rk + '@' + AUTH_DOMINIO; }
+function _verificarRolReal(user, cb) {
+  try {
+    db.ref('roles/' + user.uid).once('value').then(function(snap) {
+      var v = snap.val();
+      cb((typeof v === 'string' && ROLES[v]) ? v : null);
+    }).catch(function() { cb(null); });
+  } catch(e) { cb(null); }
+}
+function _errorLoginReal(msg) {
+  try { firebase.auth().signOut(); } catch(e) {}
+  pinBuf = '';
+  var d = document.getElementById('p-disp'); if (d) d.textContent = '—';
+  var e = document.getElementById('p-err'); if (e) e.textContent = msg;
+  toast(msg);
+}
+function _loginReal(rk, pass) {
+  firebase.auth().signInWithEmailAndPassword(_emailDeRol(rk), pass).catch(function(e) {
+    var c = (e && e.code) || '';
+    if (c === 'auth/network-request-failed') { document.getElementById('p-err').textContent = 'Sin conexion. Intenta de nuevo.'; pinBuf = ''; document.getElementById('p-disp').textContent = '—'; }
+    else if (c === 'auth/too-many-requests') { document.getElementById('p-err').textContent = 'Demasiados intentos. Espera unos minutos.'; pinBuf = ''; document.getElementById('p-disp').textContent = '—'; }
+    else _pinFallido();
+  });
 }
 
 var PINS = {
@@ -1242,15 +1319,18 @@ var PINS = {
 
 var ROLES = {
   jefe:       {label:'Byron - Jefe taller',    ico:'👨‍💼', tec:false, lanes:'all'},
+  // lector: cuenta de la pantalla (TV) del taller. Solo entra con AUTH_REAL (no tiene PIN ni boton
+  // en el login) y solo ve el tablero; nunca escribe (ver _SOLO_LECTURA y las reglas de la base).
+  lector:     {label:'Pantalla del taller',     ico:'📺',  tec:false, lanes:[]},
   asesor:     {label:'Ricardo - Asesor serv.',  ico:'🗣️',  tec:false, lanes:['rec','aa','ab','prb','pa','pb','ea','er','ext','lav','lst','ent','det']},
   partes:     {label:'Mario - Asesor partes',   ico:'📦',  tec:false, lanes:['pa','er','ext']},
-  lavador:    {label:'Wilmer - Lavador',         ico:'💧',  tec:false, lanes:['lav']},
+  lavador:    {label:'Wilmer Samayoa - Lavador',         ico:'💧',  tec:false, lanes:['lav']},
   mensajero:  {label:'William - Mensajero',      ico:'🛵',  tec:false, lanes:['er']},
   tec_gerson: {label:'Gerson Rodas',             ico:'🔩',  tec:true,  tn:'Gerson Rodas',  lanes:['aa','ab','prb','er']},
   // tec_dany: ver comentario junto a su PIN arriba — 6 oct 2026, renombrado
   // de "Kevin Sulecio" a un generico "TECNICO 6" (baja + usuario reservado
   // para el siguiente ingreso, sin esperar a saber su nombre).
-  tec_dany:   {label:'TECNICO 6',                ico:'🔩',  tec:true,  tn:'TECNICO 6',     lanes:['aa','ab','prb','er']},
+  tec_dany:   {label:'William Navarro',          ico:'🔩',  tec:true,  tn:'William Navarro', lanes:['aa','ab','prb','er']},
   tec_henry:  {label:'Henry Barillas',           ico:'🔩',  tec:true,  tn:'Henry Barillas',lanes:['aa','ab','prb','er']},
   tec_gabriel:{label:'Gabriel Rodas',            ico:'🔩',  tec:true,  tn:'Gabriel Rodas', lanes:['aa','ab','prb','er']},
   tec_pablo:  {label:'Pablo Jolon',              ico:'🔩',  tec:true,  tn:'Pablo Jolon',   lanes:['aa','ab','prb','er']},
@@ -1262,7 +1342,7 @@ var ROLES = {
   // Se conserva la LLAVE del rol (tec_luisc) tal cual para no tener que
   // tocar getSigId() ni nada mas que dependa de ese identificador interno
   // — solo cambia lo que se ve (label/tn).
-  tec_luisc:  {label:'Wilmer',                   ico:'🔩',  tec:true,  tn:'Wilmer',        lanes:['aa','ab','prb','er']}
+  tec_luisc:  {label:'Wilmer Samayoa',           ico:'🔩',  tec:true,  tn:'Wilmer Samayoa', lanes:['aa','ab','prb','er']}
 };
 
 // Numeros de WhatsApp para recordatorios de firmas pendientes. Formato con
@@ -1277,11 +1357,11 @@ var WA_PHONES = {
   // sin numero todavia (vacio = el boton de recordatorio simplemente no
   // aparece para el, igual que cualquier otro sin numero todavia).
   'Gerson Rodas':'50255542764', 'Dany Acalon':'50236557803', 'Henry Barillas':'50250275414',
-  'Kevin Sulecio':'', 'TECNICO 6':'',
+  'Kevin Sulecio':'', 'William Navarro':'',
   // 'Wilmer' aqui es su lado tecnico (o.tech='Wilmer') — mismo numero que
   // ya tiene arriba como 'lavador', se repite porque este mapa busca por
   // NOMBRE de tecnico, no por rol.
-  'Gabriel Rodas':'50252140683', 'Pablo Jolon':'50255996949', 'Wilmer':'50246925588'
+  'Gabriel Rodas':'50252140683', 'Pablo Jolon':'50255996949', 'Wilmer Samayoa':'50246925588'
 };
 var WA_FIRST_NAMES = {
   jefe:'Byron', asesor:'Ricardo', partes:'Mario', mensajero:'William', lavador:'Wilmer'
@@ -1334,7 +1414,7 @@ var LANES = [
 // lugares (asignacion en la ficha, panel Editar, Nueva Orden, filtro del
 // tablero y filtro del reporte), asi que agregar o quitar a alguien obligaba
 // a acordarse de los 5.
-var TEC_NAMES = ['Gerson Rodas','TECNICO 6','Henry Barillas','Gabriel Rodas','Pablo Jolon','Wilmer'];
+var TEC_NAMES = ['Gerson Rodas','William Navarro','Henry Barillas','Gabriel Rodas','Pablo Jolon','Wilmer Samayoa'];
 
 // A quien se le puede ASIGNAR una orden. Ademas de los tecnicos incluye
 // "T. Externo", para las ordenes que no trabaja nadie de la casa sino un
@@ -1363,6 +1443,34 @@ var TEC_ASIGNABLES = TEC_NAMES.concat([TEC_EXTERNO]);
 // ordenes ya cerradas (guardado con su nombre de texto de entonces) habria
 // quedado inconsultable sin este registro aparte.
 var TEC_NAMES_HISTORICOS = ['Dany Acalon', 'Kevin Sulecio'];
+
+// ALIAS DE NOMBRES (7 dic 2026): 'TECNICO 6' ya es William Navarro (contratado) y 'Wilmer' ahora es 'Wilmer Samayoa'.
+// Las ordenes viejas guardan el nombre como TEXTO, asi que al llegar de la base (o del historial/copia local) se
+// traducen en memoria al nombre actual: todo el codigo ve un solo nombre por persona, sin migrar datos en la base.
+// Lo que se guarda desde aqui ya lleva el nombre nuevo; lo viejo que no se toque se queda como estaba.
+var TEC_ALIAS = {'TECNICO 6': 'William Navarro', 'Wilmer': 'Wilmer Samayoa'};
+function _nomTec(n) { return (typeof n === 'string' && Object.prototype.hasOwnProperty.call(TEC_ALIAS, n)) ? TEC_ALIAS[n] : n; }
+function _renombrarLlaves(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  Object.keys(TEC_ALIAS).forEach(function(v) {
+    if (Object.prototype.hasOwnProperty.call(obj, v)) {
+      var nv = TEC_ALIAS[v];
+      if (!Object.prototype.hasOwnProperty.call(obj, nv)) obj[nv] = obj[v];
+      delete obj[v];
+    }
+  });
+  return obj;
+}
+function _normNombresOrden(o) {
+  if (!o || typeof o !== 'object') return o;
+  if (o.tech) o.tech = _nomTec(o.tech);
+  if (o.tech2) o.tech2 = _nomTec(o.tech2);
+  if (Array.isArray(o.tecnicosApoyo)) o.tecnicosApoyo = o.tecnicosApoyo.map(_nomTec);
+  if (Array.isArray(o.trabajos)) o.trabajos.forEach(function(t) { if (t && t.tecnico) t.tecnico = _nomTec(t.tecnico); });
+  if (o.horasFacturadoSnapshot && o.horasFacturadoSnapshot.porTecnico) _renombrarLlaves(o.horasFacturadoSnapshot.porTecnico);
+  if (o.horasTrabMes && typeof o.horasTrabMes === 'object') Object.keys(o.horasTrabMes).forEach(function(m) { _renombrarLlaves(o.horasTrabMes[m]); });
+  return o;
+}
 
 // Rellena un <select> del documento con los tecnicos asignables, conservando
 // su primera opcion (el "Sin asignar" / "Todos los tecnicos" que ya trae).
@@ -1472,10 +1580,10 @@ function load() {
   try {
     var d = JSON.parse(localStorage.getItem(SK) || 'null');
     if (d) {
-      orders   = d.orders   || [];
+      orders   = (d.orders   || []).map(_normNombresOrden);
       notifs   = d.notifs   || [];
       nxtId    = d.nxtId    || 300;
-      archived = d.archived || [];
+      archived = (d.archived || []).map(_normNombresOrden);
     } else { seed(); }
   } catch(e) { seed(); }
 }
@@ -1560,6 +1668,7 @@ function _asegurarLidsBodega(o) {
 }
 
 function save() {
+  if (_SOLO_LECTURA) return; // lector: pantalla de solo lectura, nunca guarda
   for (var li = 0; li < orders.length; li++) _asegurarLidsBodega(orders[li]);
   // Always save locally as backup
   _guardarCopiaLocal();
@@ -1824,7 +1933,7 @@ function _valorEnRuta(obj, ruta) {
 function _canonVal(v) {
   var f = function(x) {
     if (x === undefined || x === null) return undefined;
-    if (typeof x !== 'object') return x;
+    if (typeof x !== 'object') return _nomTec(x);
     var out = {}, n = 0;
     Object.keys(x).sort().forEach(function(k) { var y = f(x[k]); if (y !== undefined) { out[k] = y; n++; } });
     return n ? out : undefined;
@@ -1931,7 +2040,7 @@ function goPin(rk) {
   var r = ROLES[rk];
   document.getElementById('p-ico').textContent = r ? r.ico : '🔒';
   document.getElementById('p-name').textContent = r ? r.label : rk;
-  document.getElementById('p-hint').textContent = 'PIN de ' + (PINS[rk] ? PINS[rk].length : '?') + ' digitos';
+  document.getElementById('p-hint').textContent = AUTH_REAL ? 'Ingresa tu contrasena' : 'PIN de ' + (PINS[rk] ? PINS[rk].length : '?') + ' digitos';
   document.getElementById('p-err').textContent = '';
   document.getElementById('p-disp').textContent = '—';
   showSc('pn');
@@ -1965,9 +2074,16 @@ function pkC() {
 function checkPin() {
   if (!pinTarget) { toast('Selecciona un perfil primero'); return; }
   if (!pinBuf) { document.getElementById('p-err').textContent = 'Ingresa tu PIN'; return; }
+  if (AUTH_REAL) { _loginReal(pinTarget, pinBuf); return; }
   if (pinBuf === PINS[pinTarget]) {
     doLogin(pinTarget);
   } else {
+    _pinFallido();
+  }
+}
+
+function _pinFallido() {
+  {
     pinFail++;
     pinBuf = '';
     document.getElementById('p-disp').textContent = '—';
@@ -1984,6 +2100,7 @@ function checkPin() {
 function doLogin(rk) {
   role = rk;
   _podarAuditoriaSiToca();
+  if (rk === 'lector') { _entrarTablero(); return; }
   // Remember session
   try { localStorage.setItem('taller_session', rk); } catch(e) {}
   var r = ROLES[rk];
@@ -2042,6 +2159,9 @@ function logout() {
   closeDrw(); closeNO(); closeRep(); closeAutoriz();
   if (window._ri) clearInterval(window._ri);
   showSc('lg');
+  // Modo usuarios reales: cerrar la sesion de Firebase y recargar para soltar
+  // los listeners de la sesion anterior.
+  if (AUTH_REAL) { try { firebase.auth().signOut().then(function() { location.reload(); }, function() { location.reload(); }); } catch(e) { location.reload(); } }
 }
 
 /* BUSQUEDA DEL TABLERO */
@@ -2067,6 +2187,57 @@ function clearSrch() {
   // Deja el cursor listo para escribir de nuevo, que es lo normal despues
   // de limpiar una busqueda.
   try { inp.focus(); } catch(e) {}
+}
+
+/* TABLERO DE PANTALLA (rol lector) */
+// Solo lectura y sin datos sensibles: nada de clientes, montos ni botones. Muestra placa, vehiculo, OT, tecnico,
+// tiempo en la fase y alerta de tiempo. Las columnas vacias se ocultan; "Orden cerrada" y "Entregado" no se muestran.
+var TV_LIMITES = {rec:2, aa:4, pa:8, pb:8, ea:48, er:48, det:4, prb:4, lav:2, lst:24};
+function renderTablero() {
+  var cont = document.getElementById('tv-board');
+  if (!cont) return;
+  var html = '', total = 0;
+  for (var li = 0; li < LANES.length; li++) {
+    var lane = LANES[li];
+    if (lane.id === 'cer' || lane.id === 'ent') continue;
+    var items = [];
+    for (var oi = 0; oi < orders.length; oi++) { if (orders[oi].phase === lane.id) items.push(orders[oi]); }
+    if (!items.length && lane.id !== 'ab') continue;
+    total += items.length;
+    var cards = '';
+    for (var ci = 0; ci < items.length; ci++) {
+      var o = items[ci], alerta = false, tiempo = '';
+      if (o.timestamps && o.timestamps[o.phase]) {
+        var mins = _minutosFase(o.phase, o.timestamps[o.phase], Date.now());
+        tiempo = _horasFaseTxt(o.phase, o.timestamps[o.phase], Date.now());
+        var lim = (o.phase === 'ab' || o.phase === 'ext') ? (o.hrsEstimado ? o.hrsEstimado * 60 : null) : (TV_LIMITES[o.phase] ? TV_LIMITES[o.phase] * 60 : null);
+        if (lim && mins > lim) alerta = true;
+      }
+      var tecs = esc(o.tech || '') + (o.tech2 ? ' / ' + esc(o.tech2) : '');
+      var prio = (o.prio && o.prio !== 'normal') ? '<span class="tag ' + (o.prio === 'urgente' ? 'tr' : o.prio === 'garantia' ? 'tw' : 'tb') + '">' + esc(PRIO_LABELS[o.prio] || String(o.prio).toUpperCase()) + '</span> ' : '';
+      var motivo = (o.phase === 'det' && o.detMotivo) ? '<div class="tv-sub" style="color:#C62828">' + esc(o.detMotivo) + '</div>' : '';
+      cards += '<div class="tv-card' + (alerta ? ' tv-alerta' : '') + '">' +
+        '<div class="tv-pl">' + prio + esc(o.plate || '') + ' <span style="font-size:14px;font-weight:600">OT ' + esc(o.ot || '') + '</span></div>' +
+        '<div class="tv-sub">' + esc(o.model || '') + '</div>' +
+        (tecs ? '<div class="tv-sub">&#128295; ' + tecs + '</div>' : '') + motivo +
+        (tiempo ? '<div class="tv-tm">&#9201; ' + tiempo + (alerta ? ' &#9888;' : '') + '</div>' : '') + '</div>';
+    }
+    html += '<div class="lane ' + lane.cls + '"><div class="lane-hdr"><span class="lt">' + lane.label + '</span><span class="lc">' + items.length + '</span></div><div class="lane-body">' + (cards || '<div style="font-size:12px;color:#231F1A;text-align:center;padding:12px 0">Sin ordenes</div>') + '</div></div>';
+  }
+  cont.innerHTML = html;
+  var c = document.getElementById('tv-cnt'); if (c) c.textContent = total + ' vehiculo(s) en taller';
+  var h = document.getElementById('tv-hora'); if (h) h.textContent = new Date().toLocaleTimeString('es-GT', {hour: '2-digit', minute: '2-digit'});
+}
+function salirTablero() { if (confirm('Cerrar la sesion de esta pantalla?')) logout(); }
+function _entrarTablero() {
+  _SOLO_LECTURA = true;
+  showSc('tv');
+  renderTablero();
+  if (window._ri) clearInterval(window._ri);
+  window._ri = setInterval(function() { if (role === 'lector') renderTablero(); }, 30000);
+  // Pantalla desatendida: se recarga sola cada 6 h para tomar la version nueva de la pagina.
+  if (!window._riRecarga) window._riRecarga = setTimeout(function() { location.reload(); }, 6 * 3600 * 1000);
+  try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function() {}); } catch(e) {}
 }
 
 /* BOARD */
@@ -2127,6 +2298,7 @@ function prbStatusBadge(o) {
 function renderBoard() {
   if (!role) return;
   if (!ROLES[role]) return;
+  if (role === 'lector') { renderTablero(); return; }
   var boardEl = document.getElementById('board');
   if (!boardEl) return;
   var apEl = document.getElementById('ap');
@@ -9864,11 +10036,11 @@ function buildRepContent() {
       {label:'Mario — Asesor partes', sigId:'partes', tn:null, countReps2:true},
       {label:'William — Mensajero', sigId:'mensajero', tn:null, countReps:true},
       {label:'Gerson Rodas', sigId:'tecnico', tn:'Gerson Rodas'},
-      {label:'Kevin Sulecio', sigId:'tecnico', tn:'Kevin Sulecio'},
+      {label:'William Navarro', sigId:'tecnico', tn:'William Navarro'},
       {label:'Henry Barillas', sigId:'tecnico', tn:'Henry Barillas'},
       {label:'Gabriel Rodas', sigId:'tecnico', tn:'Gabriel Rodas'},
       {label:'Pablo Jolon', sigId:'tecnico', tn:'Pablo Jolon'},
-      {label:'Wilmer (mecanica)', sigId:'tecnico', tn:'Wilmer'}
+      {label:'Wilmer Samayoa (mecanica)', sigId:'tecnico', tn:'Wilmer Samayoa'}
     ];
     var sigsSummaryHtml = '';
     for (var rsi = 0; rsi < rolesSigs.length; rsi++) {
@@ -12667,7 +12839,7 @@ function exportOrderSummaryCSV() {
     toast('Preparando exportacion...');
     db.ref('taller/historial').once('value').then(function(snap) {
       var data = snap.val() || {};
-      var histArr = Object.keys(data).map(function(k) { return data[k]; }).filter(Boolean);
+      var histArr = Object.keys(data).map(function(k) { return data[k]; }).filter(Boolean).map(_normNombresOrden);
       finish(orders.concat(histArr));
     }).catch(function(e) {
       console.log('Error al leer historial para exportar:', e);
@@ -12820,7 +12992,7 @@ function exportReprocesosCSV() {
     toast('Preparando exportacion...');
     db.ref('taller/historial').once('value').then(function(snap) {
       var data = snap.val() || {};
-      var histArr = Object.keys(data).map(function(k) { return data[k]; }).filter(Boolean);
+      var histArr = Object.keys(data).map(function(k) { return data[k]; }).filter(Boolean).map(_normNombresOrden);
       finish(orders.concat(histArr));
     }).catch(function(e) {
       console.log('Error al leer historial para exportar reprocesos:', e);
@@ -12938,7 +13110,7 @@ function exportRepuestosYBodegaCSV() {
     toast('Preparando exportacion...');
     db.ref('taller/historial').once('value').then(function(snap) {
       var data = snap.val() || {};
-      var histArr = Object.keys(data).map(function(k) { return data[k]; }).filter(Boolean);
+      var histArr = Object.keys(data).map(function(k) { return data[k]; }).filter(Boolean).map(_normNombresOrden);
       finish(orders.concat(histArr));
     }).catch(function(e) {
       console.log('Error al leer historial para exportar repuestos/bodega:', e);
@@ -12963,7 +13135,7 @@ function refreshArchived(onDone) {
   if (fbReady && db) {
     db.ref('taller/historial').once('value').then(function(snap) {
       var data = snap.val() || {};
-      archived = Object.keys(data).map(function(k){ return data[k]; }).filter(Boolean);
+      archived = Object.keys(data).map(function(k){ return data[k]; }).filter(Boolean).map(_normNombresOrden);
       if (onDone) onDone();
     }).catch(function(e) {
       console.log('Error al cargar historial:', e);
@@ -16958,17 +17130,19 @@ window.addEventListener('load', function() {
   // tablero y Nueva Orden) se rellenan desde TEC_ASIGNABLES, para que la
   // lista de tecnicos exista en un solo lugar del codigo.
   try { pausas = JSON.parse(localStorage.getItem('taller_pausas') || '[]') || []; } catch(e) { pausas = []; }
-  try { asistencia = JSON.parse(localStorage.getItem('taller_asistencia') || '{}') || {}; } catch(e) { asistencia = {}; }
-  try { tecInhabilitados = JSON.parse(localStorage.getItem('taller_tec_inhabilitados') || '{}') || {}; } catch(e) { tecInhabilitados = {}; }
+  try { asistencia = JSON.parse(localStorage.getItem('taller_asistencia') || '{}') || {}; Object.keys(asistencia).forEach(function(d) { _renombrarLlaves(asistencia[d]); }); } catch(e) { asistencia = {}; }
+  try { tecInhabilitados = _renombrarLlaves(JSON.parse(localStorage.getItem('taller_tec_inhabilitados') || '{}') || {}); } catch(e) { tecInhabilitados = {}; }
   _llenarSelectTecnicos('srch-tec');
   _llenarSelectTecnicos('f-tc');
   load();
   loadArch();
   initFirebase();
+  // Pantalla del taller: con AUTH_REAL, abrir la pagina con ?tablero=1 pide directo la clave de la cuenta lector.
+  if (AUTH_REAL && /[?&]tablero=1/.test(location.search)) goPin('lector');
   // Auto-login if session exists
   try {
     var savedSession = localStorage.getItem('taller_session');
-    if (savedSession && ROLES[savedSession]) {
+    if (!AUTH_REAL && savedSession && ROLES[savedSession]) {
       doLogin(savedSession);
     }
   } catch(e) {}
