@@ -1266,6 +1266,9 @@ function initFirebase() {
 // contrasena de Firebase y el rol se lee de roles/{uid} (lo asigna el Jefe a
 // mano en la consola). NO encender hasta tener los usuarios y roles creados.
 var AUTH_REAL = false;
+// Interruptor de PRUEBA solo para quien abre la pagina con ?authreal=1 al final de la direccion (prueba de usuarios reales
+// en produccion sin afectar al resto del taller). Sin ese parametro, AUTH_REAL sigue apagado para todos.
+if (typeof location !== 'undefined' && /[?&]authreal=1(&|$)/.test(location.search)) AUTH_REAL = true;
 var AUTH_DOMINIO = 'lns.taller';
 var _rolEnVerificacion = false;
 var _SOLO_LECTURA = false; // true cuando entra el rol lector: la app no escribe NADA en la base
