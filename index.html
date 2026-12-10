@@ -4368,7 +4368,7 @@ function _buildQuejasBlock(o) {
 // trabajo como realizado).
 function _trabTecLabelHtml(tw, twi, o, r, ordTecs) {
   var esTecnicoAsignado = !!(r.tec && r.tn && (o.tech === r.tn || o.tech2 === r.tn));
-  var puedeCambiarTec = ordTecs.length === 2 && (role === 'jefe' || (esTecnicoAsignado && o.phase === 'ab'));
+  var puedeCambiarTec = ordTecs.length >= 2 && (role === 'jefe' || (esTecnicoAsignado && o.phase === 'ab'));
   if (!puedeCambiarTec) return esc(tw.tecnico);
   var esMiTrabajo = esTecnicoAsignado && tw.tecnico === r.tn;
   return '<span class="btn-trab-tec" data-ti="' + twi + '" title="Toca para cambiar de tecnico" style="cursor:pointer;text-decoration:underline dotted;text-decoration-color:var(--tx3);' +
@@ -6523,7 +6523,12 @@ function openDrw(id) {
         var ox = null;
         for (var i = 0; i < orders.length; i++) { if (orders[i].id === id) { ox = orders[i]; break; } }
         if (!ox || !ox.trabajos || !ox.trabajos[ti5]) return;
-        if (!ox.tech || !ox.tech2) return; // solo aplica con 2 tecnicos asignados
+        // Aplica con 2 o mas tecnicos en la orden (asignados + de apoyo)
+        var listaTecs5 = [];
+        if (ox.tech) listaTecs5.push(ox.tech);
+        if (ox.tech2 && listaTecs5.indexOf(ox.tech2) === -1) listaTecs5.push(ox.tech2);
+        (ox.tecnicosApoyo || []).forEach(function(nm) { if (listaTecs5.indexOf(nm) === -1) listaTecs5.push(nm); });
+        if (listaTecs5.length < 2) return;
         // Jefe en cualquier fase; el tecnico asignado solo mientras la orden
         // sigue en Trabajando (mismo candado que ya exige para verificar un
         // trabajo como realizado) — pedido de Byron 9 oct 2026.
@@ -6532,8 +6537,18 @@ function openDrw(id) {
         if (role !== 'jefe' && !(esTecAsignado5 && ox.phase === 'ab')) { toast('Solo el Jefe, o uno de los 2 tecnicos asignados mientras la orden sigue en Trabajando, puede cambiar esto'); return; }
         var twx5 = ox.trabajos[ti5];
         var tecActual = twx5.tecnico;
-        var otroTec = tecActual === ox.tech ? ox.tech2 : ox.tech;
-        if (!confirm('¿Cambiar el tecnico de "' + twx5.desc + '" de ' + tecActual + ' a ' + otroTec + '?')) return;
+        var otrosTecs5 = listaTecs5.filter(function(nm) { return nm !== tecActual; });
+        var otroTec = otrosTecs5[0];
+        if (otrosTecs5.length === 1) {
+          if (!confirm('¿Cambiar el tecnico de "' + twx5.desc + '" de ' + tecActual + ' a ' + otroTec + '?')) return;
+        } else {
+          var txtOp5 = otrosTecs5.map(function(nm, k) { return (k + 1) + ' = ' + nm; }).join('\n');
+          var resp5 = prompt('Tecnico actual de "' + twx5.desc + '": ' + tecActual + '\n\n¿A quien se lo cambias? Escribe el numero:\n' + txtOp5);
+          if (resp5 === null) return;
+          var idx5 = parseInt(resp5, 10) - 1;
+          if (isNaN(idx5) || idx5 < 0 || idx5 >= otrosTecs5.length) { toast('Numero no valido, no se cambio nada'); return; }
+          otroTec = otrosTecs5[idx5];
+        }
         twx5.tecnico = otroTec;
         var who5 = ROLES[role] ? ROLES[role].label : role;
         ox.msgs = ox.msgs || [];
