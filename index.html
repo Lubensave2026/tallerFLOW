@@ -12193,7 +12193,11 @@ function _refrescarTrasNotaEntrega(o) {
 }
 function agregarNotaEntrega(id) {
   if (role !== 'jefe' && role !== 'asesor' && role !== 'partes') { toast('No tienes permiso para agregar notas de entrega'); return; }
-  var inp = document.getElementById('notas-entrega-inp-' + id);
+  // Puede haber 2 cajas con el mismo id a la vez: la del panel de Preparar Facturacion (que solo se oculta al cerrar,
+  // si ahi se busco la misma orden) y la de la ventana del resumen. getElementById devolvia la primera (la oculta y
+  // vacia) y avisaba "Escribe algo" aunque la visible tuviera texto (10 dic 2026, reporte de Byron). Se usa la que tiene texto.
+  var inp = null, candNE = document.querySelectorAll('[id="notas-entrega-inp-' + id + '"]');
+  for (var ci = 0; ci < candNE.length; ci++) { if (candNE[ci].value.trim()) { inp = candNE[ci]; break; } }
   var texto = inp ? inp.value.trim() : '';
   if (!texto) { toast('Escribe algo antes de agregar'); return; }
   var o = null;
