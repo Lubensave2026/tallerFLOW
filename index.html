@@ -2623,10 +2623,11 @@ var CATALOGO_BODEGA_URL = 'https://us-central1-lube-n-save-flow.cloudfunctions.n
 // servidor, confirmando que la orden siga en 'ab' y que el tecnico siga
 // siendo el titular. La app nunca escribe dentro de taller/*.
 var HERRAMIENTAS_URL = 'https://prestamo-herramientas-lns.web.app';
-// PRUEBA CONJUNTA (30 nov 2026): mientras estas listas tengan algo, el boton solo aparece para ese tecnico (llave de
-// ROLES) y solo en esa orden (No. OT). Vaciarlas ([]) = sin filtro (todos los titulares). Se quitan al confirmar la prueba.
-var HERRAMIENTAS_PRUEBA_TEC = ['tec_gerson'];
-var HERRAMIENTAS_PRUEBA_OT = ['5301'];
+// Filtros de prueba (30 nov 2026): si tienen algo, el boton solo aparece para ese tecnico (llave de ROLES) y en esa orden
+// (No. OT). Vacias ([]) = sin filtro: todo tecnico TITULAR en Trabajando ve el boton. 16 dic 2026: prueba confirmada por Byron,
+// se dejan vacias (habilitado para todos los titulares). Para volver a limitarlo basta poner de nuevo un tecnico y una OT.
+var HERRAMIENTAS_PRUEBA_TEC = [];
+var HERRAMIENTAS_PRUEBA_OT = [];
 function _puedeHerramientas(o) {
   var r = role ? ROLES[role] : null;
   if (HERRAMIENTAS_PRUEBA_TEC.length && HERRAMIENTAS_PRUEBA_TEC.indexOf(role) === -1) return false;
