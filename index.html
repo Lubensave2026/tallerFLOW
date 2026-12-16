@@ -8057,6 +8057,24 @@ function doSign(id, sigId) {
     o.msgs = o.msgs || [];
     o.msgs.push({who:(ROLES[role]?ROLES[role].label:role), txt:'Total cotizado registrado: Q.' + cotizadoVal.toLocaleString('es-GT',{minimumFractionDigits:2,maximumFractionDigits:2}), ts:Date.now(), type:'system'});
   }
+  // 16 dic 2026 (pedido de Byron): trabajo agregado a mano fuera del Cotizador sube lo facturado pero no el cotizado
+  // y la aprobacion salia mayor a 100%. Si al firmar el cierre lo facturado supera lo cotizado, se avisa ANTES de
+  // firmar y se deja corregir el total cotizado (viene escrito el actual: Aceptar sin cambiar = igual que antes).
+  // Cancelar no firma. Si se corrige queda marcado 'manual' para que un aviso posterior del Cotizador no lo pise.
+  if (o.phase === 'ent' && sigId === 'jefe' && o.montoCotizado && Number(o.montoTotal) > Number(o.montoCotizado) &&
+      o.prio !== 'garantia' && o.prio !== 'interna') {
+    var excCot = Number(o.montoCotizado), excMonto = Number(o.montoTotal);
+    var fqX = function(n) { return 'Q.' + n.toLocaleString('es-GT', {minimumFractionDigits: 2, maximumFractionDigits: 2}); };
+    var excIn = prompt('La aprobacion de ' + o.plate + ' saldria ' + Math.round(excMonto / excCot * 100) + '% (facturado ' + fqX(excMonto) + ' / cotizado ' + fqX(excCot) + ').\n\nSi agregaste trabajo fuera del Cotizador, escribe el nuevo total cotizado. Si es correcto asi, acepta sin cambiar el numero.', String(excCot));
+    if (excIn === null) return; // cancelo: no se firma todavia
+    var excVal = parseFloat(excIn);
+    if (!excVal || excVal <= 0) { toast('Ingresa un monto de cotizacion mayor a 0'); return; }
+    if (excVal !== excCot) {
+      o.montoCotizado = excVal; o.montoCotizadoOrigen = 'manual';
+      o.msgs = o.msgs || [];
+      o.msgs.push({who:(ROLES[role]?ROLES[role].label:role), txt:'Total cotizado corregido al cierre: ' + fqX(excCot) + ' -> ' + fqX(excVal) + ' (trabajo agregado fuera del Cotizador)', ts:Date.now(), type:'system'});
+    }
+  }
   // Kilometraje de entrada de la prueba de ruta (26 sep 2026, pedido de
   // Byron) -- solo aplica si se registro kilometraje de SALIDA (opcional,
   // ver btn-ruta-salida); si no se registro, no se pide nada aqui, igual
