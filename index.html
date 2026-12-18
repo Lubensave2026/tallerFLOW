@@ -4723,6 +4723,19 @@ function openDrw(id) {
     productividadOrdenHtml += _horasMesBtnHtml(o);
     productividadOrdenHtml += _pagoPorMesHtml(o);
   }
+  // 18 dic 2026 (pedido de Byron): tiempo que el tecnico trabajo sin avisar (la orden seguia en Detenido / Esperando repuestos /
+  // Espera-asignacion y ese tiempo no contaba). Solo Jefe, solo ordenes abiertas, horas escritas a mano con motivo obligatorio.
+  // Se guarda como una entrada de Trabajando en o.phaseLog (manual:true): asi lo leen solos el tiempo real, la productividad,
+  // los reportes y la bitacora. Cada ajuste se puede deshacer.
+  var tiempoManualHtml = '';
+  if (role === 'jefe' && o.phase !== 'cer') {
+    var ajustesMan = (o.phaseLog || []).filter(function(pl) { return pl && pl.manual && pl.phase === 'ab'; });
+    tiempoManualHtml = '<div style="margin-top:8px"><button id="btn-tiempo-manual" style="width:100%;padding:7px;border-radius:8px;border:1px dashed #3b82f6;background:rgba(59,130,246,.08);color:#60a5fa;font-size:11px;font-weight:600;cursor:pointer">&#9201; Agregar tiempo trabajado sin registrar</button>' +
+      ajustesMan.map(function(pl) {
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;font-size:10px;color:var(--tx3)"><span>+' + (pl.minutes / 60).toFixed(2).replace('.', ',') + ' h &middot; ' + esc(pl.motivo || '') + ' &middot; ' + new Date(pl.ts).toLocaleDateString('es-GT', {day:'numeric', month:'short'}) + '</span>' +
+          '<button class="btn-tiempo-manual-del" data-ts="' + pl.ts + '" style="font-size:10px;color:var(--tx3);background:none;border:none;text-decoration:underline;cursor:pointer;white-space:nowrap">deshacer</button></div>';
+      }).join('') + '</div>';
+  }
   // Enlace a la orden en Clear Mechanic (recepcion, reporte de fallas del
   // tecnico, presupuesto enviado) — pedido de Byron (30 sep 2026): antes
   // solo lo veian y editaban Jefe/Asesor/Partes; ahora lo ve CUALQUIER rol
@@ -4873,6 +4886,7 @@ function openDrw(id) {
     : '') +
     (o.phaseStart ? '<div class="irow"><span class="ik">Tiempo en fase</span><span style="color:var(--or)">' + elapsed(o.phaseStart) + '</span></div>' : '') +
     productividadOrdenHtml +
+    tiempoManualHtml +
   '</div>';
 
   /* technician assignment — only jefe, only on aa phase */
@@ -7470,6 +7484,53 @@ function openDrw(id) {
       save(); toast('Marca quitada'); openDrw(id);
     });
   }
+
+  var tiempoManualBtn = document.getElementById('btn-tiempo-manual');
+  if (tiempoManualBtn) {
+    tiempoManualBtn.addEventListener('click', function() {
+      if (role !== 'jefe') { toast('Solo el Jefe de taller puede agregar tiempo trabajado'); return; }
+      var ox = null;
+      for (var i = 0; i < orders.length; i++) { if (orders[i].id === id) { ox = orders[i]; break; } }
+      if (!ox) return;
+      if (ox.phase === 'cer') { toast('Solo se puede agregar tiempo en ordenes abiertas'); return; }
+      var rh = prompt('Horas que el tecnico trabajo sin avisar y que no se contaron (por ejemplo 2,5):', '');
+      if (rh === null) return;
+      var hrsMan = parseFloat(String(rh).replace(',', '.'));
+      if (!hrsMan || hrsMan <= 0) { toast('Escribe un numero de horas mayor a 0'); return; }
+      if (hrsMan > 80) { toast('Maximo 80 horas por ajuste'); return; }
+      var motivoMan = prompt('Motivo (obligatorio). Ejemplo: empezo a trabajar el martes y avise hasta el jueves:', '');
+      if (motivoMan === null) return;
+      motivoMan = motivoMan.trim();
+      if (motivoMan.length < 3) { toast('El motivo es obligatorio'); return; }
+      var hrsTxt = hrsMan.toFixed(2).replace('.', ',');
+      if (!confirm('Se agregaran ' + hrsTxt + ' h al tiempo real trabajado de ' + (ox.plate || 'esta orden') + '.\nEsto baja el % de productividad de la orden.\n\nMotivo: ' + motivoMan + '\n\n¿Confirmas?')) return;
+      var ahoraMan = Date.now();
+      var whoMan = ROLES[role] ? ROLES[role].label : role;
+      if (!ox.phaseLog) ox.phaseLog = [];
+      ox.phaseLog.push({phase:'ab', label:'Trabajando (tiempo agregado a mano)', from:ahoraMan, to:ahoraMan, minutes:hrsMan * 60, manual:true, motivo:esc(motivoMan), who:whoMan, ts:ahoraMan});
+      ox.msgs = ox.msgs || [];
+      ox.msgs.push({who:whoMan, txt:'&#9201; Tiempo trabajado sin registrar: +' + hrsTxt + ' h al tiempo real. Motivo: ' + esc(motivoMan), ts:ahoraMan, type:'system'});
+      save(); toast('Tiempo agregado: +' + hrsTxt + ' h'); openDrw(id);
+    });
+  }
+  document.querySelectorAll('.btn-tiempo-manual-del').forEach(function(btnDel) {
+    btnDel.addEventListener('click', function() {
+      if (role !== 'jefe') { toast('Solo el Jefe de taller puede deshacer esto'); return; }
+      var ox = null;
+      for (var i = 0; i < orders.length; i++) { if (orders[i].id === id) { ox = orders[i]; break; } }
+      if (!ox || ox.phase === 'cer') return;
+      var tsDel = parseInt(this.getAttribute('data-ts'), 10);
+      var idxDel = -1;
+      (ox.phaseLog || []).forEach(function(pl, ix) { if (pl && pl.manual && pl.ts === tsDel) idxDel = ix; });
+      if (idxDel < 0) return;
+      var plDel = ox.phaseLog[idxDel];
+      if (!confirm('¿Deshacer el tiempo agregado de ' + (plDel.minutes / 60).toFixed(2).replace('.', ',') + ' h?')) return;
+      ox.phaseLog.splice(idxDel, 1);
+      ox.msgs = ox.msgs || [];
+      ox.msgs.push({who:(ROLES[role] ? ROLES[role].label : role), txt:'Se deshizo el tiempo agregado a mano: -' + (plDel.minutes / 60).toFixed(2).replace('.', ',') + ' h', ts:Date.now(), type:'system'});
+      save(); toast('Ajuste deshecho'); openDrw(id);
+    });
+  });
 
   /* send button */
   var sndBtn = document.getElementById('btn-snd');
@@ -14493,7 +14554,7 @@ function _horasFaseTxt(fase, fromTs, toTs) {
 // valor por defecto razonable mientras no hay dato.
 function calcTecHoras(o, tecName) {
   var abMin = 0, abVeces = 0;
-  (o.phaseLog || []).forEach(function(pl) { if (pl.phase === 'ab') { abMin += (pl.minutes || 0); abVeces++; } });
+  (o.phaseLog || []).forEach(function(pl) { if (pl.phase === 'ab') { abMin += (pl.minutes || 0); if (!pl.manual) abVeces++; } });
   var abHoras = abMin / 60;
   if (o.phase === 'ab' && o.timestamps && o.timestamps.ab) {
     abHoras += _minutosFase('ab', o.timestamps.ab, Date.now()) / 60;
