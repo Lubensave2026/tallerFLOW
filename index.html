@@ -11813,6 +11813,10 @@ function buildAvisoLavContent() {
   var canManageAviso = role === 'jefe' || role === 'partes';
   var fmtQAviso = function(n) { return 'Q.' + (n||0).toLocaleString('es-GT',{minimumFractionDigits:2,maximumFractionDigits:2}); };
   var pendCount = rows.filter(function(o){ return !o.lavAvisoPartesListo; }).length;
+  // 18 dic 2026 (pedido de Byron): total en quetzales de lo que aparece en la lista, para ver cuanto hay por facturar.
+  // Se suma o.montoTotal de cada fila (el mismo dato que se muestra en 'Total general'); aparte, lo marcado y lo no marcado.
+  var sumListaAviso = 0, sumPendAviso = 0, sumMarcAviso = 0;
+  rows.forEach(function(o) { var m = Number(o.montoTotal) || 0; sumListaAviso += m; if (o.lavAvisoPartesListo) sumMarcAviso += m; else sumPendAviso += m; });
   var html = '<div class="kpi-grid" style="margin-bottom:1rem">' +
     '<div class="kpi"><div class="kpi-n" style="color:var(--gn)">' + pendCount + '</div><div class="kpi-l">Por preparar</div></div>' +
     '<div class="kpi"><div class="kpi-n" style="color:var(--tx2)">' + rows.length + '</div><div class="kpi-l">Total en la lista</div></div>' +
@@ -11882,7 +11886,13 @@ function buildAvisoLavContent() {
         delCell +
       '</tr>';
     }
-    html += '</tbody></table></div>';
+    html += '</tbody>' +
+      '<tfoot><tr style="background:#000000;color:#FFD700;font-weight:700">' +
+        '<td colspan="' + (canManageAviso ? 4 : 3) + '" style="padding:8px;text-align:right;border-top:2px solid #FFD700">Total de la lista (' + rows.length + ' ordenes)</td>' +
+        '<td style="padding:8px;text-align:right;border-top:2px solid #FFD700;white-space:nowrap">' + fmtQAviso(sumListaAviso) + '</td>' +
+        (role === 'jefe' ? '<td style="border-top:2px solid #FFD700"></td>' : '') +
+      '</tr></tfoot></table></div>' +
+      '<div style="margin-top:6px;font-size:11px;color:var(--tx2);text-align:right">Por preparar (sin marcar): <b>' + fmtQAviso(sumPendAviso) + '</b> &nbsp;·&nbsp; Marcadas: <b>' + fmtQAviso(sumMarcAviso) + '</b></div>';
   }
 
   document.getElementById('avisolav-body').innerHTML = html;
