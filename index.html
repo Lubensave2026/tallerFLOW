@@ -4203,10 +4203,10 @@ function agregarExtraSolicitadoRetro(id, clave) {
   var ex = PLANTILLA_EXTRAS[clave];
   if (!o || !ex) return;
   if (o.phase !== 'rec' && o.phase !== 'aa') { toast('Esto solo se agrega en Recepcion o Espera-asignacion'); return; }
-  if (!confirm('¿El cliente tambien esta pidiendo "' + ex.chip + '"?\n\nSe agrega a "Trabajos solicitados por el cliente" y a Trabajos realizados con ' + ex.est.toFixed(2).replace('.', ',') + ' hrs. de tiempo estimado.')) return;
+  if (!confirm('¿El cliente tambien esta pidiendo "' + ex.chip + '"?\n\nSe agrega a "Trabajos solicitados por el cliente" y a Operaciones de mano de obra con ' + ex.est.toFixed(2).replace('.', ',') + ' hrs. de tiempo estimado.')) return;
   var who = ROLES[role] ? ROLES[role].label : role;
   var r = _aplicarExtraPlantilla(o, clave, who);
-  if (r === 'confirmada') { toast('Ya hay una opcion de ese grupo con horas confirmadas: el Jefe debe quitarla primero en Trabajos realizados'); return; }
+  if (r === 'confirmada') { toast('Ya hay una opcion de ese grupo con horas confirmadas: el Jefe debe quitarla primero en Operaciones de mano de obra'); return; }
   if (r === 'ya') { toast('Esa opcion ya esta agregada'); return; }
   o.desc = _descConChipExtra(o.desc, clave);
   o.msgs = o.msgs || [];
@@ -4906,7 +4906,7 @@ function openDrw(id) {
     var _yaExtras = {};
     (o.trabajos || []).forEach(function(twX) { if (twX.extraPlantilla) _yaExtras[twX.extraPlantilla] = true; });
     var _chipBtn = 'font-size:11px;padding:4px 10px;border-radius:20px;border:1px solid var(--bd);background:var(--bg3);color:var(--tx2);cursor:pointer';
-    extrasRetroHtml = '<div style="font-size:10px;color:var(--tx3);margin-top:10px;margin-bottom:4px">&#128295; Otros trabajos que pide el cliente (se agregan a Trabajos realizados con su tiempo estimado):</div>' +
+    extrasRetroHtml = '<div style="font-size:10px;color:var(--tx3);margin-top:10px;margin-bottom:4px">&#128295; Otros trabajos que pide el cliente (se agregan a Operaciones de mano de obra con su tiempo estimado):</div>' +
       '<div id="extras-retro" style="display:flex;gap:6px;flex-wrap:wrap">' +
       Object.keys(PLANTILLA_EXTRAS).map(function(k) {
         return _yaExtras[k]
@@ -4925,7 +4925,7 @@ function openDrw(id) {
       ? ' style="border:2px solid #eab308;background:var(--bg2);font-weight:700;cursor:default" readonly'
       : ' style="border:1px solid var(--bd);background:var(--bg3);opacity:.75;cursor:default" readonly')) + '>' + esc(o.desc) + '</textarea>' +
     ((ROLES[role] && ROLES[role].tec && _hayAdicionalesAutorizados(o))
-      ? '<div onclick="irATrabajosRealizados()" style="cursor:pointer;margin-top:6px;font-size:12px;font-weight:700;color:#eab308;border:1px dashed #eab308;border-radius:var(--rs);padding:6px 10px">&#10133; Trabajos adicionales autorizados: puedes revisar en la seccion TRABAJOS REALIZADOS <span style="text-decoration:underline">(toca aqui)</span></div>'
+      ? '<div onclick="irATrabajosRealizados()" style="cursor:pointer;margin-top:6px;font-size:12px;font-weight:700;color:#eab308;border:1px dashed #eab308;border-radius:var(--rs);padding:6px 10px">&#10133; Trabajos adicionales autorizados: puedes revisar en la seccion OPERACIONES DE MANO DE OBRA <span style="text-decoration:underline">(toca aqui)</span></div>'
       : '') +
     // El cliente puede pedir un Servicio DESPUES de que la orden ya se abrio
     // (caso real de Byron, 2 sep 2026: orden abierta por otro motivo — ej.
@@ -5799,9 +5799,12 @@ function openDrw(id) {
     }
   }
   trabajosHtml += '<div style="margin-bottom:8px">' +
-    '<div style="display:flex;justify-content:space-between;align-items:center">' +
-      '<span style="font-size:10px;font-weight:700;color:var(--tx2);text-transform:uppercase;letter-spacing:.3px">Trabajos realizados</span>' +
-      '<span style="font-size:11px;font-weight:700;color:var(--tx)">' + trabajosList.length + ' operacion(es) · ' + totalHoras.toFixed(2).replace('.', ',') + ' hrs</span>' +
+    // 18 dic 2026 (pedido de Byron): se quita el titulo repetido (ya esta en el encabezado de la seccion) y junto al total de
+    // horas va el % de productividad de hoy, el mismo dato y color de 'Informacion' (hrs comision / hrs reales en Trabajando).
+    '<div style="display:flex;justify-content:flex-start;align-items:center">' +
+      '<span style="font-size:11px;font-weight:700;color:var(--tx)">' + trabajosList.length + ' operacion(es) · ' + totalHoras.toFixed(2).replace('.', ',') + ' hrs' +
+        (hrsRealOrdenInfo > 0 ? ' · Productividad <span style="color:' + _productividadColor(Math.round((hrsComOrdenInfo / hrsRealOrdenInfo) * 100)) + '">' + Math.round((hrsComOrdenInfo / hrsRealOrdenInfo) * 100) + '%</span>' : '') +
+      '</span>' +
     '</div>' +
     horasPorTecDesglose +
     pagadoResumenHtml +
@@ -5936,7 +5939,7 @@ function openDrw(id) {
     secBox(null, 'Mensajes internos', msgsBoxInner, null) +
     secBox('03', 'Solicitud de repuestos y subcontratos', repuestosHtml, 'reps') +
     secBox('04', 'Bitacora', phaseLogHtml, 'bitacora') +
-    secBox('05', 'Trabajos realizados', trabajosHtml, 'trabajos') +
+    secBox('05', 'Operaciones de mano de obra', trabajosHtml, 'trabajos') +
     (showBodegaSection ? secBox('06', 'Despacho bodega', bodegaHtml, 'bodega') : '');
 
   /* seccion collapse/expand */
