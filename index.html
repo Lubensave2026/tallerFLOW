@@ -13246,19 +13246,36 @@ function exportRepuestosYBodegaCSV() {
 // ordenes que archiveOld() ya habia sacado de 'orders' por antiguedad),
 // aunque los datos reales en Firebase estuvieran completos — esto explicaba
 // que a un usuario le saliera un total de julio menor que a otro.
+// 28 dic 2026 (bajar descargas de Firebase): ANTES se bajaba el historial COMPLETO (~4 MB) en cada Reporte, Historial o
+// "Nueva orden". Ahora se baja UNA vez por sesion con un listener que se queda puesto: despues Firebase solo envia lo que cambie.
+var _histSnap = null, _histEscuchando = false, _histEsperando = [];
+function _aplicarHistSnap() {
+  var data = _histSnap.val() || {};
+  archived = Object.keys(data).map(function(k){ return data[k]; }).filter(Boolean).map(_normNombresOrden);
+}
+function _atenderHistEsperando() {
+  var lista = _histEsperando; _histEsperando = [];
+  lista.forEach(function(f) { Promise.resolve().then(f); });
+}
 function refreshArchived(onDone) {
-  if (fbReady && db) {
-    db.ref('taller/historial').once('value').then(function(snap) {
-      var data = snap.val() || {};
-      archived = Object.keys(data).map(function(k){ return data[k]; }).filter(Boolean).map(_normNombresOrden);
-      if (onDone) onDone();
-    }).catch(function(e) {
-      console.log('Error al cargar historial:', e);
-      if (onDone) onDone();
-    });
-  } else if (onDone) {
-    onDone();
+  if (!(fbReady && db)) { if (onDone) onDone(); return; }
+  if (_histSnap) { // ya esta al dia: no se descarga nada
+    _aplicarHistSnap();
+    if (onDone) Promise.resolve().then(onDone);
+    return;
   }
+  if (onDone) _histEsperando.push(onDone);
+  if (_histEscuchando) return; // la primera descarga ya va en camino
+  _histEscuchando = true;
+  db.ref('taller/historial').on('value', function(snap) {
+    _histSnap = snap;
+    _aplicarHistSnap();
+    _atenderHistEsperando();
+  }, function(e) { // Firebase quita el listener: el proximo intento lo vuelve a poner
+    console.log('Error al cargar historial:', e);
+    _histEscuchando = false; _histSnap = null;
+    _atenderHistEsperando();
+  });
 }
 
 /* HISTORY */
