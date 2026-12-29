@@ -2448,6 +2448,7 @@ function renderBoard() {
         var aaTimerHtml = (o.phase === 'aa' && o.aaVenceTs)
           ? '<div style="font-size:9px;color:var(--ac);margin-top:1px">&#9203; Pasa sola a Trabajando — ' + new Date(o.aaVenceTs).toLocaleString('es-GT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) + '</div>'
           : '';
+        if (o.phase === 'aa' && o.enColaTs) aaTimerHtml = '<div style="font-size:9px;color:var(--ac);margin-top:1px">&#9197; ' + _textoCola(o) + '</div>';
         var detTimerHtml = (o.phase === 'det' && o.detVenceTs && o.detDestino)
           ? '<div style="font-size:9px;color:var(--ac);margin-top:1px">&#9203; Regresa sola a ' + (NL[o.detDestino] || o.detDestino) + ' — ' + new Date(o.detVenceTs).toLocaleString('es-GT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) + '</div>'
           : '';
@@ -4484,6 +4485,13 @@ function _nextsYCompuerta(o) {
     nexts = ['aa', 'ab'];
   }
 
+  // 29 dic 2026 (pedido de Byron): si la orden quiere regresar a Trabajando y su tecnico ya esta con otro vehiculo, el Jefe
+  // ve de primero Espera-asignacion y decide (desde ahi puede ponerla en cola).
+  if (role === 'jefe' && o.phase !== 'aa' && nexts.indexOf('ab') >= 0 && typeof _otroVehiculoTrabajando === 'function' &&
+      (_otroVehiculoTrabajando(o, o.tech) || _otroVehiculoTrabajando(o, o.tech2))) {
+    nexts = ['aa'].concat(nexts.filter(function(n) { return n !== 'aa'; }));
+  }
+
   return {sigs: sigs, allOk: allOk, nexts: nexts, gateOverride: gateOverride, effectiveOk: (gateOverride !== null) ? gateOverride : allOk, r: r, sRole: sRole};
 }
 
@@ -4832,6 +4840,13 @@ function openDrw(id) {
         '</span></div>'
       : (o.phase === 'aa' && role === 'jefe'
         ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac)">&#9203; Inicio</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button onclick="programarInicioAsignacion(' + id + ')" style="background:none;border:1px solid var(--ac);color:var(--ac);border-radius:8px;padding:3px 9px;font-size:10px;cursor:pointer">Programar inicio</button><span style="color:var(--tx3);font-size:10px">Para que pase sola a Trabajando</span></span></div>'
+        : '')) +
+    (o.phase === 'aa' && o.enColaTs
+      ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac)">&#9197; Cola</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:var(--ac);font-size:11px">' + _textoCola(o) + '</span>' +
+          (role === 'jefe' ? '<button id="btn-quitar-cola" onclick="quitarDeCola(' + id + ')" style="background:none;border:1px solid var(--bd);color:var(--tx3);border-radius:8px;padding:2px 7px;font-size:9px;cursor:pointer">Quitar de la cola</button>' : '') +
+        '</span></div>'
+      : (o.phase === 'aa' && role === 'jefe' && _otroVehiculoTrabajando(o, o.tech)
+        ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac)">&#9197; Cola</span><button id="btn-poner-cola" onclick="ponerEnCola(' + id + ')" style="background:none;border:1px solid var(--ac);color:var(--ac);border-radius:8px;padding:3px 9px;font-size:10px;cursor:pointer">Poner en cola de ' + esc(o.tech) + '</button></div>'
         : '')) +
     (o.phase === 'det' && o.detVenceTs && o.detDestino
       ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac)">&#9203; Regresa sola</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:var(--ac);font-size:11px">' + (NL[o.detDestino] || o.detDestino) + ' — ' + new Date(o.detVenceTs).toLocaleString('es-GT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) + '</span>' +
@@ -8275,6 +8290,14 @@ function showReprocesoCausaModal(id, onConfirm, opts) {
       });
     });
   });
+  // 29 dic 2026: si el tecnico ya tiene otro vehiculo en Trabajando, al Jefe se le ofrece de primero Espera-asignacion
+  if (conDestino && role === 'jefe') {
+    var oDest = orders.find(function(x) { return x.id === id; });
+    if (oDest && (_otroVehiculoTrabajando(oDest, oDest.tech) || _otroVehiculoTrabajando(oDest, oDest.tech2))) {
+      var bAA = tempDiv.querySelector('.btn-dest[data-dest="aa"]');
+      if (bAA) { bAA.parentNode.insertBefore(bAA, bAA.parentNode.firstChild); bAA.click(); }
+    }
+  }
   tempDiv.querySelectorAll('.btn-causa').forEach(function(btn) {
     btn.addEventListener('click', function() {
       var causa = this.getAttribute('data-causa');
@@ -8490,6 +8513,8 @@ function advance(id, newPhase) {
     o.phaseLog.push(phaseEntry);
   }
   var moTsAuditoria = (o.phase === 'pb' && newPhase === 'ea') ? _cotizMoCompletaTs(o) : 0;
+  var saleDeTrabajando = (o.phase === 'ab' && newPhase !== 'ab');
+  delete o.enColaTs; // cualquier cambio de etapa a mano la saca de la cola
   o.phase = newPhase;
   if (o.cotizAdelanto && _FASES_ADELANTO_CONSERVA.indexOf(newPhase) === -1) delete o.cotizAdelanto; // el aviso solo vale antes de Presupuesto
   o.sigs = {};
@@ -8534,7 +8559,9 @@ function advance(id, newPhase) {
     o.lavAvisoPartesTs = Date.now();
   }
   addNotif(o.plate + ' avanzo a: ' + newLbl, id);
-  save(); toast('Orden avanzada'); closeDrw();
+  var deCola = [];
+  if (saleDeTrabajando) [o.tech, o.tech2].forEach(function(t) { var q = _activarCola(t); if (q) deCola.push(q.plate); });
+  save(); toast(deCola.length ? 'Orden avanzada — ' + deCola.join(', ') + ' paso de la cola a Trabajando' : 'Orden avanzada'); closeDrw();
   // Recordatorio: se cerro con fecha retroactiva pero todavia no esta
   // "Ya facturada" — sin congelar, el monto puede perder su mes correcto si
   // la orden se reabre mas adelante y se cierra otra vez sin re-fijar la
@@ -8543,6 +8570,74 @@ function advance(id, newPhase) {
   if (usedCloseOverrideNow && role === 'jefe' && !o.montoFacturadoTotal) {
     showFreezeReminderModal(id);
   }
+}
+
+// COLA DE TRABAJO (29 dic 2026, pedido de Byron): una orden en Espera-asignacion queda "en cola" de su tecnico y pasa sola a
+// Trabajando en el momento en que ese tecnico ya no tiene otro vehiculo en Trabajando (cualquier salida de esa etapa). Se
+// dispara desde advance(), en el equipo que hace el cambio. Varias en cola salen por orden de llegada, una a la vez. Solo Jefe.
+function _colaDe(tec) {
+  return orders.filter(function(o) { return o.phase === 'aa' && o.enColaTs && o.tech === tec; })
+    .sort(function(a, b) { return a.enColaTs - b.enColaTs; });
+}
+function _activarCola(tec) {
+  if (!tec || (typeof TEC_EXTERNO !== 'undefined' && tec === TEC_EXTERNO)) return null;
+  var o = _colaDe(tec)[0];
+  if (!o || _otroVehiculoTrabajando(o, tec)) return null;
+  var ahora = Date.now();
+  var desde = (o.timestamps && o.timestamps.aa) ? o.timestamps.aa : (o.cat || ahora);
+  if (!o.phaseLog) o.phaseLog = [];
+  o.phaseLog.push({phase:'aa', label:(NL.aa || 'ESPERA-ASIGNACION'), from:desde, to:ahora, minutes:_minutosFase('aa', desde, ahora)});
+  o.phase = 'ab';
+  o.sigs = {};
+  o.sigsTs = {};
+  delete o.enColaTs;
+  delete o.aaVenceTs;
+  if (!o.timestamps) o.timestamps = {};
+  o.timestamps.ab = ahora;
+  o.phaseStart = ahora;
+  o.pendingConfirm = null;
+  o.msgs = o.msgs || [];
+  o.msgs.push({who:'Sistema', txt:'&#9197; Estaba en cola: ' + esc(tec) + ' quedo libre y paso sola a Trabajando', ts:ahora, type:'system'});
+  addNotif(o.plate + ' paso a Trabajando (estaba en cola de ' + tec + ')', o.id);
+  return o;
+}
+function ponerEnCola(id) {
+  if (role !== 'jefe') { toast('Solo el Jefe puede poner ordenes en cola'); return; }
+  var o = orders.find(function(x){ return x.id === id; });
+  if (!o || o.phase !== 'aa') return;
+  if (!o.tech || o.tech === TEC_EXTERNO) { toast('Asigna primero el tecnico'); return; }
+  if (!_otroVehiculoTrabajando(o, o.tech)) { toast(o.tech + ' esta libre: muevela directo a Trabajando'); return; }
+  if (!o.hrsEstimado) {
+    var inp = prompt('Horas estimadas para reparar ' + o.plate + ':');
+    if (inp === null) return;
+    var hrs = parseFloat(inp);
+    if (!hrs || hrs <= 0) { toast('Ingresa un numero de horas mayor a 0'); return; }
+    _fijarHrsEstimado(o, hrs);
+  }
+  delete o.aaVenceTs; // la cola reemplaza al inicio programado por hora
+  o.enColaTs = Date.now();
+  o.msgs = o.msgs || [];
+  o.msgs.push({who:ROLES[role].label, txt:'&#9197; Puesta en cola de ' + esc(o.tech), ts:Date.now(), type:'system'});
+  save();
+  toast('En cola: pasa sola cuando ' + o.tech + ' quede libre');
+  openDrw(id);
+}
+function quitarDeCola(id) {
+  if (role !== 'jefe') { toast('Solo el Jefe puede quitar de la cola'); return; }
+  var o = orders.find(function(x){ return x.id === id; });
+  if (!o || !o.enColaTs) return;
+  delete o.enColaTs;
+  o.msgs = o.msgs || [];
+  o.msgs.push({who:ROLES[role].label, txt:'&#9197; Quitada de la cola', ts:Date.now(), type:'system'});
+  save();
+  toast('Quitada de la cola');
+  openDrw(id);
+}
+function _textoCola(o) {
+  var ox = _otroVehiculoTrabajando(o, o.tech);
+  var antes = _colaDe(o.tech).map(function(x){ return x.id; }).indexOf(o.id);
+  if (!ox) return 'En cola — ' + esc(o.tech || '') + ' ya esta libre: muevela tu mismo';
+  return 'En cola — despues de ' + esc(ox.plate) + (antes > 0 ? ' (hay ' + antes + ' antes en la cola)' : '');
 }
 
 // Temporizador de asignacion (27 oct 2026, pedido de Byron). Solo el Jefe, solo al REGRESAR a
@@ -8611,6 +8706,7 @@ function _fijarInicioProgramado(o, inp) {
   if (r.vacio) return false;
   if (r.error) { toast(r.error); return false; }
   o.aaVenceTs = r.horas ? _sumarHorasHabiles(Date.now(), r.horas) : r.ts;
+  delete o.enColaTs;
   o.msgs = o.msgs || [];
   o.msgs.push({who:(ROLES[role] ? ROLES[role].label : role), txt:'&#9203; Tiempo para asignar: pasa sola a Trabajando el ' + new Date(o.aaVenceTs).toLocaleString('es-GT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) + (r.horas ? ' (' + r.horas + 'h)' : ' (hora fijada)'), ts:Date.now(), type:'system'});
   return true;
@@ -8694,6 +8790,17 @@ function cancelarTemporizadorAsignacion(id) {
 function _autoAdvanceDetenido(o) {
   if (!o || o.phase !== 'det' || !o.detVenceTs || !o.detDestino) return;
   if (Date.now() < o.detVenceTs) return;
+  if (o.detDestino === 'ab') {
+    var ocupado = _otroVehiculoTrabajando(o, o.tech) || _otroVehiculoTrabajando(o, o.tech2);
+    if (ocupado) { // 29 dic 2026 (pedido de Byron): decide el Jefe a donde va
+      delete o.detVenceTs;
+      delete o.detDestino;
+      o.msgs = o.msgs || [];
+      o.msgs.push({who:'Sistema', txt:'&#9203; Tiempo de Detenido vencido — NO se movio porque el tecnico tiene ' + esc(ocupado.plate) + ' en Trabajando. Decide tu a donde va', ts:Date.now(), type:'system'});
+      addNotif(o.plate + ': vencio el Detenido pero el tecnico esta ocupado — decide a donde va', o.id);
+      return;
+    }
+  }
   var newPhase = o.detDestino;
   var newLbl = NL[newPhase] || newPhase;
   var outgoingDetMotivo = o.detMotivo;
@@ -9650,7 +9757,7 @@ function buildRepContent() {
           '<div style="display:flex;align-items:center;gap:4px;flex-shrink:0">' +
             '<button onclick="repCerradoChangeMonth(1)" title="Mes anterior" style="width:20px;height:20px;border-radius:6px;border:1px solid var(--bd);background:var(--bg4);color:var(--tx);cursor:pointer;font-size:9px;line-height:1">&#9664;</button>' +
             '<button onclick="repCerradoChangeMonth(-1)" title="Mes siguiente" ' + (semCerradoData.isCurrentMonth ? 'disabled' : '') + ' style="width:20px;height:20px;border-radius:6px;border:1px solid var(--bd);background:' + (semCerradoData.isCurrentMonth ? 'var(--bg3)' : 'var(--bg4)') + ';color:' + (semCerradoData.isCurrentMonth ? 'var(--tx3)' : 'var(--tx)') + ';cursor:' + (semCerradoData.isCurrentMonth ? 'not-allowed' : 'pointer') + ';font-size:9px;line-height:1">&#9654;</button>' +
-            (semCerradoData.countCerradas ? '<button onclick="exportCerradasMesCSV()" title="Descargar a Excel el listado de ordenes cerradas del mes que estas viendo" style="font-size:9px;padding:3px 8px;border-radius:10px;border:1px solid var(--gnbd);background:var(--gnbg);color:var(--gn);cursor:pointer;white-space:nowrap">&#128196; Excel</button>' : '') +
+            (semCerradoData.countCerradas && role === 'jefe' ? '<button onclick="exportCerradasMesCSV()" title="Descargar a Excel el listado de ordenes cerradas del mes que estas viendo" style="font-size:9px;padding:3px 8px;border-radius:10px;border:1px solid var(--gnbd);background:var(--gnbg);color:var(--gn);cursor:pointer;white-space:nowrap">&#128196; Excel</button>' : '') +
             (semCerradoData.countCerradas ? '<button onclick="toggleJefeCerradosDetalle()" style="font-size:9px;padding:3px 8px;border-radius:10px;border:1px solid ' + (_jefeShowCerradosDetalle ? '#3D7EFF' : 'var(--bd)') + ';background:' + (_jefeShowCerradosDetalle ? 'rgba(61,126,255,.15)' : 'var(--bg4)') + ';color:' + (_jefeShowCerradosDetalle ? '#3D7EFF' : 'var(--tx3)') + ';cursor:pointer;white-space:nowrap">&#128065; ' + (_jefeShowCerradosDetalle ? 'Ocultar' : 'Ver') + ' detalle</button>' : '') +
           '</div>' +
         '</div>' +
@@ -9837,7 +9944,7 @@ function buildRepContent() {
           '<button onclick="exportTodosTecnicosCerradosCSV()" title="Un solo archivo con las cerradas de TODOS los tecnicos de este mes (2 filas si la orden tuvo 2 tecnicos), para filtrar despues en Excel en vez de exportar uno por uno" style="font-size:11px;padding:6px 12px;border-radius:20px;border:1px solid #1D6F42;background:rgba(29,111,66,.15);color:#3FBF7F;cursor:pointer;font-weight:600">&#11015; Exportar TODOS los tecnicos</button>' + _btnComisionesMesHtml()
         : '')) +
     '<button onclick="window.print()" title="Imprime esta misma tabla, con los filtros que tengas puestos" style="font-size:11px;padding:6px 12px;border-radius:20px;border:1px solid var(--bd);background:var(--bg3);color:var(--tx2);cursor:pointer">&#128424; Imprimir</button>' +
-    '<button onclick="exportRepGeneralCSV()" title="Descarga esta misma tabla, con los filtros que tengas puestos" style="font-size:11px;padding:6px 12px;border-radius:20px;border:1px solid #1D6F42;background:rgba(29,111,66,.15);color:#3FBF7F;cursor:pointer;font-weight:600">&#11015; Exportar a Excel</button>' +
+    (role === 'jefe' ? '<button onclick="exportRepGeneralCSV()" title="Descarga esta misma tabla, con los filtros que tengas puestos" style="font-size:11px;padding:6px 12px;border-radius:20px;border:1px solid #1D6F42;background:rgba(29,111,66,.15);color:#3FBF7F;cursor:pointer;font-weight:600">&#11015; Exportar a Excel</button>' : '') +
     '<span id="rep-count" style="font-size:11px;color:var(--tx3);padding:6px 0;margin-left:4px"></span>' +
   '</div>';
   }
@@ -12986,7 +13093,7 @@ function _repExportVisibleRows() {
   });
 }
 function exportRepGeneralCSV() {
-  if (!role) { toast('Inicia sesion para exportar'); return; }
+  if (role !== 'jefe') { toast('Solo el Jefe de taller puede exportar'); return; }
   if (!_repExportHeader.length || !_repExportRows.length) {
     toast('No hay ordenes para exportar en este reporte'); return;
   }
@@ -13323,6 +13430,9 @@ function openHist() {
   document.getElementById('m-hist').classList.add('on');
   var btnRestaurar = document.getElementById('btn-hist-restaurar');
   if (btnRestaurar) btnRestaurar.style.display = role === 'jefe' ? '' : 'none';
+  // 28 dic 2026 (pedido de Byron): los archivos de Excel solo los saca el Jefe
+  var btnExcelHist = document.getElementById('btn-hist-exportar');
+  if (btnExcelHist) btnExcelHist.style.display = role === 'jefe' ? '' : 'none';
   var si = document.getElementById('hist-srch');
   if (si) si.value = '';
   // Arranca siempre en Tarjetas, sin ningun detalle abierto — mismo
@@ -13543,6 +13653,7 @@ function _buildHistTablaHtml(all) {
 }
 
 function exportHistorialCSV() {
+  if (role !== 'jefe') { toast('Solo el Jefe de taller puede exportar'); return; }
   var all = window._histOrdersFull || [];
   if (!all.length) { toast('No hay resultados para exportar'); return; }
   var verMontosCsv = _puedeVerMontos();
@@ -17013,7 +17124,7 @@ function toggleJefeProdTecnicos() {
 // con las flechas del Reporte: mismas ordenes y columnas que la tabla de "Ver detalle" (18 nov 2026, pedido de Byron).
 var _repCerradoExport = {ordenes: [], label: ''};
 function exportCerradasMesCSV() {
-  if (!(role === 'jefe' || role === 'asesor' || role === 'partes')) return;
+  if (role !== 'jefe') return;
   var lista = (_repCerradoExport && _repCerradoExport.ordenes) || [];
   if (!lista.length) { toast('No hay ordenes cerradas en este mes'); return; }
   var fF = function(ts) { return ts ? new Date(ts).toLocaleDateString('es-GT', {day:'2-digit', month:'2-digit', year:'numeric'}) : ''; };
