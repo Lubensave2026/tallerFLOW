@@ -4845,8 +4845,13 @@ function openDrw(id) {
       ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac)">&#9197; Cola</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:var(--ac);font-size:11px">' + _textoCola(o) + '</span>' +
           (role === 'jefe' ? '<button id="btn-quitar-cola" onclick="quitarDeCola(' + id + ')" style="background:none;border:1px solid var(--bd);color:var(--tx3);border-radius:8px;padding:2px 7px;font-size:9px;cursor:pointer">Quitar de la cola</button>' : '') +
         '</span></div>'
-      : (o.phase === 'aa' && role === 'jefe' && _otroVehiculoTrabajando(o, o.tech)
-        ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac)">&#9197; Cola</span><button id="btn-poner-cola" onclick="ponerEnCola(' + id + ')" style="background:none;border:1px solid var(--ac);color:var(--ac);border-radius:8px;padding:3px 9px;font-size:10px;cursor:pointer">Poner en cola de ' + esc(o.tech) + '</button></div>'
+      : (o.phase === 'aa' && role === 'jefe' && _candidatasCola(o).length
+        ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac);white-space:nowrap">&#9197; Cola</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">' +
+            (_candidatasCola(o).length > 1
+              ? '<span style="color:var(--tx3);font-size:10px">Despues de</span><select id="cola-despues-sel" class="fi" style="width:auto;font-size:11px;padding:3px 6px">' +
+                  _candidatasCola(o).map(function(x) { return '<option value="' + x.id + '">' + esc(x.plate) + (x.model ? ' — ' + esc(x.model) : '') + '</option>'; }).join('') + '</select>'
+              : '') +
+            '<button id="btn-poner-cola" onclick="ponerEnCola(' + id + ')" style="background:none;border:1px solid var(--ac);color:var(--ac);border-radius:8px;padding:3px 9px;font-size:10px;cursor:pointer">Poner en cola de ' + esc(o.tech) + '</button></span></div>'
         : '')) +
     (o.phase === 'det' && o.detVenceTs && o.detDestino
       ? '<div class="irow" style="align-items:center"><span class="ik" style="color:var(--ac)">&#9203; Regresa sola</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:var(--ac);font-size:11px">' + (NL[o.detDestino] || o.detDestino) + ' — ' + new Date(o.detVenceTs).toLocaleString('es-GT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) + '</span>' +
@@ -8515,6 +8520,7 @@ function advance(id, newPhase) {
   var moTsAuditoria = (o.phase === 'pb' && newPhase === 'ea') ? _cotizMoCompletaTs(o) : 0;
   var saleDeTrabajando = (o.phase === 'ab' && newPhase !== 'ab');
   delete o.enColaTs; // cualquier cambio de etapa a mano la saca de la cola
+  delete o.colaTrasId;
   o.phase = newPhase;
   if (o.cotizAdelanto && _FASES_ADELANTO_CONSERVA.indexOf(newPhase) === -1) delete o.cotizAdelanto; // el aviso solo vale antes de Presupuesto
   o.sigs = {};
@@ -8560,7 +8566,7 @@ function advance(id, newPhase) {
   }
   addNotif(o.plate + ' avanzo a: ' + newLbl, id);
   var deCola = [];
-  if (saleDeTrabajando) [o.tech, o.tech2].forEach(function(t) { var q = _activarCola(t); if (q) deCola.push(q.plate); });
+  if (saleDeTrabajando) [o.tech, o.tech2].concat(o.tecnicosApoyo || []).forEach(function(t) { var q = _activarCola(t, o.id); if (q) deCola.push(q.plate); });
   save(); toast(deCola.length ? 'Orden avanzada — ' + deCola.join(', ') + ' paso de la cola a Trabajando' : 'Orden avanzada'); closeDrw();
   // Recordatorio: se cerro con fecha retroactiva pero todavia no esta
   // "Ya facturada" — sin congelar, el monto puede perder su mes correcto si
@@ -8579,10 +8585,27 @@ function _colaDe(tec) {
   return orders.filter(function(o) { return o.phase === 'aa' && o.enColaTs && o.tech === tec; })
     .sort(function(a, b) { return a.enColaTs - b.enColaTs; });
 }
-function _activarCola(tec) {
+// Vehiculos en Trabajando donde esta el tecnico de la orden (principal, segundo o apoyo), el mas reciente primero. El Jefe
+// elige despues de cual espera: en una orden compartida el tecnico puede haber terminado su parte y la app no lo sabe.
+function _candidatasCola(o) {
+  if (!o || !o.tech) return [];
+  return orders.filter(function(x) { return x.id !== o.id && x.phase === 'ab' && (x.tech === o.tech || x.tech2 === o.tech || (x.tecnicosApoyo || []).indexOf(o.tech) >= 0); })
+    .sort(function(a, b) { return (b.phaseStart || 0) - (a.phaseStart || 0); });
+}
+// La orden que el Jefe eligio esperar, solo mientras sigue en Trabajando con ese tecnico
+function _anclaCola(o) {
+  return _candidatasCola(o).filter(function(x) { return x.id === o.colaTrasId; })[0] || null;
+}
+function _activarCola(tec, origenId) {
   if (!tec || (typeof TEC_EXTERNO !== 'undefined' && tec === TEC_EXTERNO)) return null;
-  var o = _colaDe(tec)[0];
-  if (!o || _otroVehiculoTrabajando(o, tec)) return null;
+  var o = _colaDe(tec).filter(function(q) {
+    if (origenId !== undefined && q.colaTrasId === origenId) return true;
+    return !_anclaCola(q) && !_otroVehiculoTrabajando(q, tec);
+  })[0];
+  if (!o) return null;
+  // las demas que esperaban la misma orden ahora esperan a la que acaba de pasar
+  _colaDe(tec).forEach(function(q) { if (q !== o && o.colaTrasId !== undefined && q.colaTrasId === o.colaTrasId) q.colaTrasId = o.id; });
+  delete o.colaTrasId;
   var ahora = Date.now();
   var desde = (o.timestamps && o.timestamps.aa) ? o.timestamps.aa : (o.cat || ahora);
   if (!o.phaseLog) o.phaseLog = [];
@@ -8606,7 +8629,10 @@ function ponerEnCola(id) {
   var o = orders.find(function(x){ return x.id === id; });
   if (!o || o.phase !== 'aa') return;
   if (!o.tech || o.tech === TEC_EXTERNO) { toast('Asigna primero el tecnico'); return; }
-  if (!_otroVehiculoTrabajando(o, o.tech)) { toast(o.tech + ' esta libre: muevela directo a Trabajando'); return; }
+  var cands = _candidatasCola(o);
+  if (!cands.length) { toast(o.tech + ' esta libre: muevela directo a Trabajando'); return; }
+  var sel = (typeof document !== 'undefined') ? document.getElementById('cola-despues-sel') : null;
+  var tras = cands.filter(function(x){ return sel && String(x.id) === String(sel.value); })[0] || cands[0];
   if (!o.hrsEstimado) {
     var inp = prompt('Horas estimadas para reparar ' + o.plate + ':');
     if (inp === null) return;
@@ -8616,8 +8642,9 @@ function ponerEnCola(id) {
   }
   delete o.aaVenceTs; // la cola reemplaza al inicio programado por hora
   o.enColaTs = Date.now();
+  o.colaTrasId = tras.id;
   o.msgs = o.msgs || [];
-  o.msgs.push({who:ROLES[role].label, txt:'&#9197; Puesta en cola de ' + esc(o.tech), ts:Date.now(), type:'system'});
+  o.msgs.push({who:ROLES[role].label, txt:'&#9197; Puesta en cola de ' + esc(o.tech) + ', despues de ' + esc(tras.plate), ts:Date.now(), type:'system'});
   save();
   toast('En cola: pasa sola cuando ' + o.tech + ' quede libre');
   openDrw(id);
@@ -8627,6 +8654,7 @@ function quitarDeCola(id) {
   var o = orders.find(function(x){ return x.id === id; });
   if (!o || !o.enColaTs) return;
   delete o.enColaTs;
+  delete o.colaTrasId;
   o.msgs = o.msgs || [];
   o.msgs.push({who:ROLES[role].label, txt:'&#9197; Quitada de la cola', ts:Date.now(), type:'system'});
   save();
@@ -8634,8 +8662,9 @@ function quitarDeCola(id) {
   openDrw(id);
 }
 function _textoCola(o) {
-  var ox = _otroVehiculoTrabajando(o, o.tech);
-  var antes = _colaDe(o.tech).map(function(x){ return x.id; }).indexOf(o.id);
+  var ancla = _anclaCola(o);
+  var ox = ancla || _otroVehiculoTrabajando(o, o.tech);
+  var antes = _colaDe(o.tech).filter(function(x){ return !ancla || x.colaTrasId === ancla.id; }).map(function(x){ return x.id; }).indexOf(o.id);
   if (!ox) return 'En cola — ' + esc(o.tech || '') + ' ya esta libre: muevela tu mismo';
   return 'En cola — despues de ' + esc(ox.plate) + (antes > 0 ? ' (hay ' + antes + ' antes en la cola)' : '');
 }
