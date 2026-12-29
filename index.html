@@ -8110,7 +8110,7 @@ function doSign(id, sigId) {
       for (var i = 0; i < orders.length; i++) {
         var ox = orders[i];
         if (ox.id !== id && ox.phase === 'ab' && ox.sigs && ox.sigs.tecnico &&
-            (ox.tech === myName || ox.tech2 === myName)) {
+            (ox.tech === myName || ox.tech2 === myName) && !_terminoSuParte(ox, myName) && !_loPendienteEsDeOtro(o, myName)) {
           toast('Ya tienes una orden activa: ' + ox.plate + '. Debes terminarla primero.');
           return;
         }
@@ -8331,11 +8331,25 @@ function showReprocesoCausaModal(id, onConfirm, opts) {
 // tecnico o pasar una orden a Trabajando por alguien que no es tecnico, si ese tecnico ya tiene OTRO vehiculo en
 // Trabajando (como principal o apoyo) se pregunta antes. El candado de siempre cuando es el propio tecnico quien
 // mueve la orden no cambia. T. Externo no cuenta. Devuelve el texto de la pregunta, o '' si no hay conflicto.
+// Parte terminada (29 dic 2026, pedido de Byron): en una orden COMPARTIDA, el tecnico que ya tiene marcadas como realizadas
+// todas sus operaciones de mano de obra deja de contar como ocupado en ella. Con un solo tecnico marcar casillas no lo libera.
+function _terminoSuParte(o, nombre) {
+  if (!o || !nombre) return false;
+  var equipo = [o.tech, o.tech2].concat(o.tecnicosApoyo || []).filter(function(n, i, a) { return n && a.indexOf(n) === i; });
+  if (equipo.length < 2 || equipo.indexOf(nombre) < 0) return false;
+  var suyas = (o.trabajos || []).filter(function(tw) { return tw && tw.tecnico === nombre; });
+  return suyas.length > 0 && suyas.every(function(tw) { return !!tw.verificado; });
+}
+// Sobre la orden que se esta moviendo: el ya termino y lo que falta es de otro tecnico
+function _loPendienteEsDeOtro(o, nombre) {
+  return _terminoSuParte(o, nombre) && (o.trabajos || []).some(function(tw) { return tw && tw.tecnico && tw.tecnico !== nombre && !tw.verificado; });
+}
 function _otroVehiculoTrabajando(o, nombre) {
   if (!o || !nombre || (typeof TEC_EXTERNO !== 'undefined' && nombre === TEC_EXTERNO)) return null;
+  if (_loPendienteEsDeOtro(o, nombre)) return null;
   for (var i = 0; i < orders.length; i++) {
     var ox = orders[i];
-    if (ox.id !== o.id && ox.phase === 'ab' && (ox.tech === nombre || ox.tech2 === nombre)) return ox;
+    if (ox.id !== o.id && ox.phase === 'ab' && (ox.tech === nombre || ox.tech2 === nombre) && !_terminoSuParte(ox, nombre)) return ox;
   }
   return null;
 }
@@ -8367,7 +8381,7 @@ function advance(id, newPhase) {
     if (r && r.tec) {
       for (var i = 0; i < orders.length; i++) {
         var ox = orders[i];
-        if (ox.id !== id && ox.phase === 'ab' && ox.tech === o.tech) {
+        if (ox.id !== id && ox.phase === 'ab' && ox.tech === o.tech && !_terminoSuParte(ox, o.tech) && !_loPendienteEsDeOtro(o, o.tech)) {
           toast('Ya tienes un vehiculo en proceso: ' + ox.plate + '. Termina ese trabajo primero.');
           return;
         }
@@ -8589,7 +8603,7 @@ function _colaDe(tec) {
 // elige despues de cual espera: en una orden compartida el tecnico puede haber terminado su parte y la app no lo sabe.
 function _candidatasCola(o) {
   if (!o || !o.tech) return [];
-  return orders.filter(function(x) { return x.id !== o.id && x.phase === 'ab' && (x.tech === o.tech || x.tech2 === o.tech || (x.tecnicosApoyo || []).indexOf(o.tech) >= 0); })
+  return orders.filter(function(x) { return x.id !== o.id && x.phase === 'ab' && (x.tech === o.tech || x.tech2 === o.tech || (x.tecnicosApoyo || []).indexOf(o.tech) >= 0) && !_terminoSuParte(x, o.tech); })
     .sort(function(a, b) { return (b.phaseStart || 0) - (a.phaseStart || 0); });
 }
 // La orden que el Jefe eligio esperar, solo mientras sigue en Trabajando con ese tecnico
@@ -8768,7 +8782,7 @@ function _autoAdvanceAsignacion(o) {
   } else {
     for (var i = 0; i < orders.length; i++) {
       var ox = orders[i];
-      if (ox.id !== o.id && ox.phase === 'ab' && ox.tech === o.tech) { motivoNo = o.tech + ' ya tiene el vehiculo ' + ox.plate + ' en Trabajando'; break; }
+      if (ox.id !== o.id && ox.phase === 'ab' && ox.tech === o.tech && !_terminoSuParte(ox, o.tech) && !_loPendienteEsDeOtro(o, o.tech)) { motivoNo = o.tech + ' ya tiene el vehiculo ' + ox.plate + ' en Trabajando'; break; }
     }
   }
   o.msgs = o.msgs || [];
